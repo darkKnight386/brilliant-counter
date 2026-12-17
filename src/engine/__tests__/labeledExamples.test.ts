@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import labeledExamples from '../../data/labeledExamples.json';
@@ -48,28 +48,34 @@ function createNodeStockfishAdapter(): UciEngineAdapter {
 }
 
 describe('Labeled brilliant move benchmark examples', () => {
-  it('matches all labeled examples with zero false positives and zero missed brilliants', async () => {
-    const engine = createNodeStockfishAdapter();
-    try {
-      for (const example of labeledExamples) {
-        const cand = analyzePositionSacrifice({
-          fenBefore: example.fen,
-          san: example.san,
-          ply: 20,
-          moveNumber: 10,
-          userColor: example.userColor as UserColor,
-        });
+  let engine: UciEngineAdapter;
 
-        let predicted = false;
-        if (cand) {
-          const outcome = await evaluateCandidateWithEngine(cand, example.rating, engine);
-          predicted = outcome.isBrilliant;
-        }
+  beforeAll(() => {
+    engine = createNodeStockfishAdapter();
+  });
 
-        expect(predicted, `${example.id}: ${example.name}`).toBe(example.brilliant);
+  afterAll(() => {
+    engine.terminate();
+  });
+
+  it.each(labeledExamples)(
+    '[$source] $id ($name) -> brilliant=$brilliant',
+    async (example) => {
+      const cand = analyzePositionSacrifice({
+        fenBefore: example.fen,
+        san: example.san,
+        ply: 20,
+        moveNumber: 10,
+        userColor: example.userColor as UserColor,
+      });
+
+      let predicted = false;
+      if (cand) {
+        const outcome = await evaluateCandidateWithEngine(cand, example.rating, engine);
+        predicted = outcome.isBrilliant;
       }
-    } finally {
-      engine.terminate();
+
+      expect(predicted).toBe(example.brilliant);
     }
-  }, 60000);
+  );
 });

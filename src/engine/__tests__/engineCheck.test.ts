@@ -5,13 +5,14 @@ import {
   centipawnsToExpectedPoints,
   evaluateBrilliantRules,
   parseUciInfoLine,
+  scoreToEvalSummary,
   scoreToExpectedPoints,
 } from '../uciParser';
 import { createLineBasedUciEngine } from '../uciEngine';
-import { evaluateCandidateWithEngine } from '../brilliantEvaluator';
+import { evaluateCandidateWithEngine, MissingEngineScoreError } from '../brilliantEvaluator';
 import { checkRealSacrifice } from '../realSacrificeCheck';
 import { analyzePositionSacrifice, findSacrificeCandidatesFromPgn } from '../sacrificeFilter';
-import type { UciEngineAdapter } from '../uciEngine';
+import type { EngineAnalysisResult, UciEngineAdapter } from '../uciEngine';
 
 const require = createRequire(import.meta.url);
 
@@ -169,6 +170,217 @@ describe('UCI score conversion and expected points', () => {
         userRating: 1500,
       }).isBrilliant
     ).toBe(false);
+
+    // Fast-pass tolerance allows up to 0.15 EP loss, drops > 0.15
+    expect(
+      evaluateBrilliantRules({
+        epBest: 0.75,
+        epPlayed: 0.61,
+        epBestAlternative: 0.75,
+        fastPassTolerance: true,
+      }).isBrilliant
+    ).toBe(true);
+    expect(
+      evaluateBrilliantRules({
+        epBest: 0.75,
+        epPlayed: 0.58,
+        epBestAlternative: 0.75,
+        fastPassTolerance: true,
+      }).isBrilliant
+    ).toBe(false);
+  });
+
+  it('handles mate for the user and mate against the user accurately for both White and Black', () => {
+    // Mate FOR user as White: side w mate +3 -> 1; side b mate -2 -> 1
+    expect(scoreToExpectedPoints({ type: 'mate', value: 3 }, 'w', 'w')).toBe(1);
+    expect(scoreToExpectedPoints({ type: 'mate', value: -2 }, 'b', 'w')).toBe(1);
+    expect(scoreToEvalSummary({ type: 'mate', value: 3 }, 'w', 'w')).toEqual({ cp: null, mate: 3 });
+    expect(scoreToEvalSummary({ type: 'mate', value: -2 }, 'b', 'w')).toEqual({ cp: null, mate: 2 });
+
+    // Mate AGAINST user as White: side w mate -3 -> 0; side b mate +2 -> 0
+    expect(scoreToExpectedPoints({ type: 'mate', value: -3 }, 'w', 'w')).toBe(0);
+    expect(scoreToExpectedPoints({ type: 'mate', value: 2 }, 'b', 'w')).toBe(0);
+    expect(scoreToEvalSummary({ type: 'mate', value: -3 }, 'w', 'w')).toEqual({ cp: null, mate: -3 });
+    expect(scoreToEvalSummary({ type: 'mate', value: 2 }, 'b', 'w')).toEqual({ cp: null, mate: -2 });
+
+    // Mate FOR user as Black: side b mate +3 -> 1; side w mate -2 -> 1
+    expect(scoreToExpectedPoints({ type: 'mate', value: 3 }, 'b', 'b')).toBe(1);
+    expect(scoreToExpectedPoints({ type: 'mate', value: -2 }, 'w', 'b')).toBe(1);
+    expect(scoreToEvalSummary({ type: 'mate', value: 3 }, 'b', 'b')).toEqual({ cp: null, mate: 3 });
+    expect(scoreToEvalSummary({ type: 'mate', value: -2 }, 'w', 'b')).toEqual({ cp: null, mate: 2 });
+
+    // Mate AGAINST user as Black: side b mate -3 -> 0; side w mate +2 -> 0
+    expect(scoreToExpectedPoints({ type: 'mate', value: -3 }, 'b', 'b')).toBe(0);
+    expect(scoreToExpectedPoints({ type: 'mate', value: 2 }, 'w', 'b')).toBe(0);
+    expect(scoreToEvalSummary({ type: 'mate', value: -3 }, 'b', 'b')).toEqual({ cp: null, mate: -3 });
+    expect(scoreToEvalSummary({ type: 'mate', value: 2 }, 'w', 'b')).toEqual({ cp: null, mate: -2 });
+  });
+
+  it('evaluates mate for/against user end-to-end for White and Black and handles missing scores by retrying or throwing', async () => {
+    const whiteCand = findSacrificeCandidatesFromPgn(
+      '1. e4 e5 2. Nf3 d6 3. Bc4 Bg4 4. Nc3 g6 5. Nxe5 *',
+      'w'
+    )[0];
+    const blackCand = findSacrificeCandidatesFromPgn(
+      '1. e3 e5 2. e4 Nf6 3. d3 Bc5 4. Bg5 Nc6 5. g3 Nxe4 *',
+      'b'
+    )[0];
+
+    // 1. Mate for White (via searchmoves) -> brilliant; Mate against White -> rejected
+    const makeMockEngine = (
+      handler: (fen: string, depth: number, multiPv: number, searchMoves?: string[]) => EngineAnalysisResult
+    ): UciEngineAdapter => ({
+      newGame: async () => {},
+      analyzePosition: async (fen, depth, multiPv, _sig, opts) =>
+        handler(fen, depth, multiPv, opts?.searchMoves),
+      terminate: () => {},
+    });
+
+    // Mate for White when White plays Nxd5-style non-top-1 or top-1
+    const mateForWhiteEngine = makeMockEngine((fen, depth, multiPv) => {
+      if (fen === whiteCand.fenAfter) {
+        return {
+          bestMove: 'g4d1',
+          lines: [{ depth, multiPv: 1, score: { type: 'mate', value: -2 }, bound: null, pv: ['g4d1', 'c4f7', 'e8e7', 'c3d5'] }],
+        };
+      }
+      if (multiPv === 2) {
+        return {
+          bestMove: whiteCand.lan,
+          lines: [
+            { depth, multiPv: 1, score: { type: 'mate', value: 3 }, bound: null, pv: [whiteCand.lan] },
+            { depth, multiPv: 2, score: { type: 'cp', value: 120 }, bound: null, pv: ['d2d3'] },
+          ],
+        };
+      }
+      return { bestMove: null, lines: [] };
+    });
+    const whiteMateFor = await evaluateCandidateWithEngine(whiteCand, 1500, mateForWhiteEngine);
+    expect(whiteMateFor.isBrilliant).toBe(true);
+    expect(whiteMateFor.epPlayed).toBe(1);
+
+    // Mate against White (played move gets mated!) -> rejected with epPlayed = 0
+    const mateAgainstWhiteEngine = makeMockEngine((_fen, depth, _multiPv, searchMoves) => {
+      if (searchMoves?.includes(whiteCand.lan)) {
+        return {
+          bestMove: whiteCand.lan,
+          lines: [{ depth, multiPv: 1, score: { type: 'mate', value: -2 }, bound: null, pv: [whiteCand.lan] }],
+        };
+      }
+      return {
+        bestMove: 'd2d3',
+        lines: [
+          { depth, multiPv: 1, score: { type: 'cp', value: 50 }, bound: null, pv: ['d2d3'] },
+          { depth, multiPv: 2, score: { type: 'cp', value: 40 }, bound: null, pv: ['c2c3'] },
+        ],
+      };
+    });
+    const whiteMateAgainst = await evaluateCandidateWithEngine(whiteCand, 1500, mateAgainstWhiteEngine);
+    expect(whiteMateAgainst.isBrilliant).toBe(false);
+    expect(whiteMateAgainst.epPlayed).toBe(0);
+
+    // Mate for Black -> brilliant; Mate against Black -> rejected
+    const mateForBlackEngine = makeMockEngine((fen, depth, _multiPv) => {
+      if (fen === blackCand.fenAfter) {
+        return {
+          bestMove: 'g5d8',
+          lines: [{ depth, multiPv: 1, score: { type: 'mate', value: -2 }, bound: null, pv: ['g5d8', 'c5f2', 'e1e2', 'c6d4'] }],
+        };
+      }
+      return {
+        bestMove: blackCand.lan,
+        lines: [
+          { depth, multiPv: 1, score: { type: 'mate', value: 3 }, bound: null, pv: [blackCand.lan] },
+          { depth, multiPv: 2, score: { type: 'cp', value: 100 }, bound: null, pv: ['d7d6'] },
+        ],
+      };
+    });
+    const blackMateFor = await evaluateCandidateWithEngine(blackCand, 1500, mateForBlackEngine);
+    expect(blackMateFor.isBrilliant).toBe(true);
+    expect(blackMateFor.epPlayed).toBe(1);
+
+    const mateAgainstBlackEngine = makeMockEngine((_fen, depth, _multiPv, searchMoves) => {
+      if (searchMoves?.includes(blackCand.lan)) {
+        return {
+          bestMove: blackCand.lan,
+          lines: [{ depth, multiPv: 1, score: { type: 'mate', value: -3 }, bound: null, pv: [blackCand.lan] }],
+        };
+      }
+      return {
+        bestMove: 'd7d6',
+        lines: [
+          { depth, multiPv: 1, score: { type: 'cp', value: 30 }, bound: null, pv: ['d7d6'] },
+          { depth, multiPv: 2, score: { type: 'cp', value: 20 }, bound: null, pv: ['h7h6'] },
+        ],
+      };
+    });
+    const blackMateAgainst = await evaluateCandidateWithEngine(blackCand, 1500, mateAgainstBlackEngine);
+    expect(blackMateAgainst.isBrilliant).toBe(false);
+    expect(blackMateAgainst.epPlayed).toBe(0);
+
+    // Deep sacrifice passing depth-10 (epLost = 0.12 <= 0.15) and confirmed at depth-18
+    const deepSacEngine = makeMockEngine((fen, depth, multiPv, searchMoves) => {
+      if (fen === whiteCand.fenAfter) {
+        return {
+          bestMove: 'g4d1',
+          lines: [{ depth, multiPv: 1, score: { type: 'mate', value: -2 }, bound: null, pv: ['g4d1', 'c4f7', 'e8e7', 'c3d5'] }],
+        };
+      }
+      if (depth === 10 && multiPv === 2) {
+        return {
+          bestMove: 'd2d3',
+          lines: [
+            { depth: 10, multiPv: 1, score: { type: 'cp', value: 200 }, bound: null, pv: ['d2d3'] },
+            { depth: 10, multiPv: 2, score: { type: 'cp', value: 150 }, bound: null, pv: ['c2c3'] },
+          ],
+        };
+      }
+      if (depth === 10 && searchMoves?.includes(whiteCand.lan)) {
+        // ep(200) ~ 0.6762, ep(50) ~ 0.5459 -> epLost ~ 0.130 <= 0.15!
+        return {
+          bestMove: whiteCand.lan,
+          lines: [{ depth: 10, multiPv: 1, score: { type: 'cp', value: 50 }, bound: null, pv: [whiteCand.lan] }],
+        };
+      }
+      return {
+        bestMove: whiteCand.lan,
+        lines: [
+          { depth: 18, multiPv: 1, score: { type: 'cp', value: 400 }, bound: null, pv: [whiteCand.lan] },
+          { depth: 18, multiPv: 2, score: { type: 'cp', value: 150 }, bound: null, pv: ['d2d3'] },
+        ],
+      };
+    });
+    const deepSacOutcome = await evaluateCandidateWithEngine(whiteCand, 1500, deepSacEngine);
+    expect(deepSacOutcome.isBrilliant).toBe(true);
+
+    // Missing score retries once and succeeds if retry returns a score
+    let callCount = 0;
+    const retrySucceedsEngine = makeMockEngine((fen, depth, _multiPv) => {
+      callCount++;
+      if (callCount === 1) return { bestMove: null, lines: [] };
+      if (fen === whiteCand.fenAfter) {
+        return {
+          bestMove: 'g4d1',
+          lines: [{ depth, multiPv: 1, score: { type: 'mate', value: -2 }, bound: null, pv: ['g4d1', 'c4f7', 'e8e7', 'c3d5'] }],
+        };
+      }
+      return {
+        bestMove: whiteCand.lan,
+        lines: [
+          { depth, multiPv: 1, score: { type: 'cp', value: 400 }, bound: null, pv: [whiteCand.lan] },
+          { depth, multiPv: 2, score: { type: 'cp', value: 100 }, bound: null, pv: ['d2d3'] },
+        ],
+      };
+    });
+    const retried = await evaluateCandidateWithEngine(whiteCand, 1500, retrySucceedsEngine);
+    expect(retried.isBrilliant).toBe(true);
+    expect(callCount).toBeGreaterThan(2);
+
+    // Persistent missing score throws MissingEngineScoreError (never counts as 0)
+    const alwaysMissingEngine = makeMockEngine(() => ({ bestMove: null, lines: [] }));
+    await expect(evaluateCandidateWithEngine(whiteCand, 1500, alwaysMissingEngine)).rejects.toThrow(
+      MissingEngineScoreError
+    );
   });
 });
 
@@ -284,6 +496,72 @@ describe('Step 2 engine check with real Stockfish 19 WASM', () => {
       const outcome = await evaluateCandidateWithEngine(cand!, 1600, engine);
       expect(outcome.isBrilliant).toBe(true);
       expect(outcome.acceptedLineSan[0]).toBe('Kxh7');
+    } finally {
+      engine.terminate();
+    }
+  });
+
+  it('passes 13.Bxf7+ vs AaronBazanRomero (pawns do not count as recovering a piece)', async () => {
+    const fenBefore = 'r1bqr1k1/ppp2p1p/1nn3p1/4p1P1/2B5/PP2P3/1BQP1PP1/RN2K2R w KQ - 1 13';
+    const cand = analyzePositionSacrifice({
+      fenBefore,
+      san: 'Bxf7+',
+      ply: 25,
+      moveNumber: 13,
+      userColor: 'w',
+    });
+    expect(cand).not.toBeNull();
+
+    const engine = createNodeStockfishAdapter();
+    try {
+      const outcome = await evaluateCandidateWithEngine(cand!, 3449, engine);
+      expect(outcome.isBrilliant).toBe(true);
+      expect(outcome.acceptedLineSan[0]).toBe('Kxf7');
+    } finally {
+      engine.terminate();
+    }
+  });
+
+  it('passes 36...Rxc5 vs SkimbleShanks17 (first reply Bd4+ is a non-capturing pin/check)', async () => {
+    const fenBefore = '2rr4/5q1k/6pp/2B1bp2/1P2p2P/P3QP1N/6P1/4R1K1 b - - 0 36';
+    const cand = analyzePositionSacrifice({
+      fenBefore,
+      san: 'Rxc5',
+      ply: 72,
+      moveNumber: 36,
+      userColor: 'b',
+    });
+    expect(cand).not.toBeNull();
+
+    const engine = createNodeStockfishAdapter();
+    try {
+      const outcome = await evaluateCandidateWithEngine(cand!, 3442, engine);
+      expect(outcome.isBrilliant).toBe(true);
+      expect(['Qxc5', 'bxc5']).toContain(outcome.acceptedLineSan[0]);
+      expect(outcome.acceptedLineSan[1]).toMatch(/^Bd4/);
+    } finally {
+      engine.terminate();
+    }
+  });
+
+  it('evaluates 35...Rxg5+ vs endgame_learning honestly via searchmoves (epPlayed ~0.90, not 0)', async () => {
+    const fenBefore = '8/pp3k2/2p1p3/3pbrN1/1P4K1/2P5/P1N5/8 b - - 1 35';
+    const cand = analyzePositionSacrifice({
+      fenBefore,
+      san: 'Rxg5+',
+      ply: 70,
+      moveNumber: 35,
+      userColor: 'b',
+    });
+    expect(cand).not.toBeNull();
+
+    const engine = createNodeStockfishAdapter();
+    try {
+      const outcome = await evaluateCandidateWithEngine(cand!, 3440, engine);
+      expect(outcome.isBrilliant).toBe(false);
+      expect(outcome.rejectedAt).toBe('confirm-pass');
+      expect(outcome.epPlayed).toBeGreaterThan(0.85);
+      expect(outcome.evalAfter.cp).toBeGreaterThan(500);
     } finally {
       engine.terminate();
     }

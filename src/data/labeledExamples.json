@@ -7,7 +7,8 @@
     "userColor": "w",
     "rating": 1000,
     "brilliant": false,
-    "notes": "Pin tactic and worse than Rxc6; also wins Nd2 back via Rxc6 Nxc6 Qxb6."
+    "source": "chesscom",
+    "notes": "Confirmed only 'Good' in Chess.com Game Review; pin trade via Rxc6 Nxc6 Qxb6."
   },
   {
     "id": "qxb5-trade-under-1200",
@@ -17,7 +18,8 @@
     "userColor": "w",
     "rating": 1000,
     "brilliant": false,
-    "notes": "After Qb5 Qxd2, Rxc6 Nxc6, Qxb6 White wins the piece back within 2 moves."
+    "source": "chesscom",
+    "notes": "Confirmed only 'Good' in Chess.com Game Review; after Qb5 Qxd2, Rxc6 Nxc6, Qxb6 White wins the piece back."
   },
   {
     "id": "qxb5-trade-1500",
@@ -27,7 +29,8 @@
     "userColor": "w",
     "rating": 1500,
     "brilliant": false,
-    "notes": "Must be rejected by real sacrifice check even when EP loss <= 0.02."
+    "source": "chesscom",
+    "notes": "Confirmed only 'Good' in Chess.com Game Review; must be rejected by strict EP loss and real sacrifice check."
   },
   {
     "id": "legal-trap-nxe5",
@@ -37,6 +40,7 @@
     "userColor": "w",
     "rating": 1500,
     "brilliant": true,
+    "source": "assumed",
     "notes": "Queen sacrifice on d1 leads to forced mate (5...Bxd1 6.Bxf7+ Ke7 7.Nd5#)."
   },
   {
@@ -47,6 +51,7 @@
     "userColor": "b",
     "rating": 1500,
     "brilliant": true,
+    "source": "assumed",
     "notes": "Black POV verification with forced checkmate after Bxd8."
   },
   {
@@ -57,7 +62,8 @@
     "userColor": "w",
     "rating": 1600,
     "brilliant": true,
-    "notes": "True attacking sacrifice: White stays down material after 10...Kxh7 11.Ng5+ Kg6 12.Qg4."
+    "source": "assumed",
+    "notes": "True attacking sacrifice: White stays down a piece after 10...Kxh7 11.Ng5+ Kg6 12.Qg4."
   },
   {
     "id": "scholars-blunder-qxf7",
@@ -67,6 +73,7 @@
     "userColor": "w",
     "rating": 1500,
     "brilliant": false,
+    "source": "assumed",
     "notes": "Step 1 candidate that loses the queen immediately to Kxf7."
   },
   {
@@ -77,6 +84,7 @@
     "userColor": "w",
     "rating": 1500,
     "brilliant": false,
+    "source": "assumed",
     "notes": "Equal trade rejected at Step 1."
   },
   {
@@ -87,7 +95,30 @@
     "userColor": "b",
     "rating": 3445,
     "brilliant": true,
+    "source": "assumed",
     "notes": "Queen sacrifice on e5 leads to forced mate (28.Rxe5 Rc1+ 29.Re1 Rxe1#)."
+  },
+  {
+    "id": "hikaru-bxf7-aaron",
+    "name": "Hikaru vs AaronBazanRomero 13.Bxf7+",
+    "fen": "r1bqr1k1/ppp2p1p/1nn3p1/4p1P1/2B5/PP2P3/1BQP1PP1/RN2K2R w KQ - 1 13",
+    "san": "Bxf7+",
+    "userColor": "w",
+    "rating": 3449,
+    "brilliant": true,
+    "source": "assumed",
+    "notes": "Bishop sacrifice for pawns (13...Kxf7 14.Rxh7+ Ke6 15.Qxg6+); pawns do not count as recovering a piece."
+  },
+  {
+    "id": "hikaru-rxc5-skimble",
+    "name": "Hikaru vs SkimbleShanks17 36...Rxc5",
+    "fen": "2rr4/5q1k/6pp/2B1bp2/1P2p2P/P3QP1N/6P1/4R1K1 b - - 0 36",
+    "san": "Rxc5",
+    "userColor": "b",
+    "rating": 3442,
+    "brilliant": true,
+    "source": "assumed",
+    "notes": "Exchange sacrifice requiring non-capturing deflection/pin 37...Bd4+ before winning material."
   },
   {
     "id": "hikaru-qc6-double-attack",
@@ -97,7 +128,8 @@
     "userColor": "b",
     "rating": 3461,
     "brilliant": false,
-    "notes": "Leaves Nb4 hanging only to win it right back via 17.Bxb4 Qa4 18.Bc2 Qxb4."
+    "source": "assumed",
+    "notes": "Inferior to 16...Qa5 (epLost 0.069 > 0.02)."
   },
   {
     "id": "hikaru-bxe5-fork",
@@ -107,6 +139,7 @@
     "userColor": "w",
     "rating": 3456,
     "brilliant": false,
-    "notes": "Tactical fork winning a pawn back within 1 move (29...dxe5 30.Nxe7+)."
+    "source": "assumed",
+    "notes": "Direct tactical capture fork (29...dxe5 30.Nxe7+ Kxe7 31.Rxd8) winning piece material back immediately."
   }
 ]

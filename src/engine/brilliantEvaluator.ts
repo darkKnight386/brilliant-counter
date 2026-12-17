@@ -1,7 +1,7 @@
 import { BRILLIANT_CONFIG } from '../config/brilliantConfig';
 import type { EngineEvalSummary, OfferedPiece, SacrificeCandidate } from '../types/chess';
 import { checkRealSacrifice } from './realSacrificeCheck';
-import type { UciEngineAdapter } from './uciEngine';
+import type { AnalyzePositionOptions, EngineAnalysisResult, UciEngineAdapter } from './uciEngine';
 import {
   evaluateBrilliantRules,
   fenSideToMove,
@@ -11,6 +11,13 @@ import {
   uciToSan,
   type UciScore,
 } from './uciParser';
+
+export class MissingEngineScoreError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'MissingEngineScoreError';
+  }
+}
 
 export interface DepthPassResult {
   epBest: number;
@@ -33,6 +40,34 @@ export interface EngineCandidateOutcome extends DepthPassResult {
   acceptedLineForcedMate: boolean;
 }
 
+async function analyzePositionWithRetry(
+  engine: UciEngineAdapter,
+  fen: string,
+  depth: number,
+  multiPv: number,
+  signal?: AbortSignal,
+  options?: AnalyzePositionOptions
+): Promise<EngineAnalysisResult> {
+  const first = await engine.analyzePosition(fen, depth, multiPv, signal, options);
+  if (first.lines.length > 0 && first.lines[0]?.score) {
+    return first;
+  }
+
+  // Retry once after resetting engine state if a score line was missing
+  if (engine.newGame) {
+    await engine.newGame(signal);
+  }
+  const second = await engine.analyzePosition(fen, depth, multiPv, signal, options);
+  if (second.lines.length > 0 && second.lines[0]?.score) {
+    return second;
+  }
+
+  const moveCtx = options?.searchMoves?.length ? ` (searchmoves ${options.searchMoves.join(' ')})` : '';
+  throw new MissingEngineScoreError(
+    `Stockfish returned no evaluation score at depth ${depth}${moveCtx} for FEN: ${fen}`
+  );
+}
+
 async function runEvaluationPass(
   candidate: SacrificeCandidate,
   depth: number,
@@ -41,7 +76,8 @@ async function runEvaluationPass(
   fastPassTolerance: boolean,
   signal?: AbortSignal
 ): Promise<DepthPassResult> {
-  const beforeAnalysis = await engine.analyzePosition(
+  const beforeAnalysis = await analyzePositionWithRetry(
+    engine,
     candidate.fenBefore,
     depth,
     BRILLIANT_CONFIG.MULTIPV,
@@ -49,28 +85,12 @@ async function runEvaluationPass(
   );
 
   const line1 = beforeAnalysis.lines[0];
-  if (!line1) {
-    return {
-      epBest: 0.5,
-      epPlayed: 0,
-      epBestAlternative: 0.5,
-      epLost: 0.5,
-      scoreCpAfter: null,
-      mateAfter: null,
-      bestMoveLan: candidate.lan,
-      bestMoveSan: candidate.san,
-      evalBefore: { cp: null, mate: null },
-      evalAfter: { cp: null, mate: null },
-      isBrilliant: false,
-    };
-  }
-
   const line2 = beforeAnalysis.lines[1];
   const sideBefore = fenSideToMove(candidate.fenBefore);
 
   const pv1Move = line1.pv[0] ?? '';
   const pv2Move = line2?.pv[0] ?? '';
-  const bestMoveLan = pv1Move || candidate.lan;
+  const bestMoveLan = pv1Move || beforeAnalysis.bestMove || candidate.lan;
   const bestMoveSan = uciToSan(candidate.fenBefore, bestMoveLan);
 
   const ep1 = scoreToExpectedPoints(line1.score, sideBefore, candidate.userColor);
@@ -93,28 +113,9 @@ async function runEvaluationPass(
     epBestAlternative = ep1;
     playedScore = line2.score;
   } else {
-    const maxAltBound = fastPassTolerance
-      ? Math.min(0.99, BRILLIANT_CONFIG.MAX_BEST_ALT_EP + BRILLIANT_CONFIG.FAST_PASS_MAX_ALT_MARGIN)
-      : BRILLIANT_CONFIG.MAX_BEST_ALT_EP;
-
-    if (ep1 >= maxAltBound) {
-      return {
-        epBest: ep1,
-        epPlayed: 0,
-        epBestAlternative: ep1,
-        epLost: ep1,
-        scoreCpAfter: null,
-        mateAfter: null,
-        bestMoveLan,
-        bestMoveSan,
-        evalBefore,
-        evalAfter: { cp: null, mate: null },
-        isBrilliant: false,
-      };
-    }
-
     // Fair same-depth comparison from fenBefore using UCI "searchmoves"
-    const playedAnalysis = await engine.analyzePosition(
+    const playedAnalysis = await analyzePositionWithRetry(
+      engine,
       candidate.fenBefore,
       depth,
       1,
@@ -122,22 +123,6 @@ async function runEvaluationPass(
       { searchMoves: [candidate.lan] }
     );
     const playedLine = playedAnalysis.lines[0];
-
-    if (!playedLine) {
-      return {
-        epBest: ep1,
-        epPlayed: 0,
-        epBestAlternative: ep1,
-        epLost: ep1,
-        scoreCpAfter: null,
-        mateAfter: null,
-        bestMoveLan,
-        bestMoveSan,
-        evalBefore,
-        evalAfter: { cp: null, mate: null },
-        isBrilliant: false,
-      };
-    }
 
     epPlayed = scoreToExpectedPoints(playedLine.score, sideBefore, candidate.userColor);
     epBest = Math.max(ep1, epPlayed);
@@ -174,8 +159,8 @@ async function runEvaluationPass(
 
 /**
  * Evaluates a Step 1 candidate using:
- * 1) Fast depth-10 pass
- * 2) Confirmation depth-18 pass (using searchmoves on fenBefore for fair comparison)
+ * 1) Fast depth-10 pass (allows up to 0.15 EP loss)
+ * 2) Confirmation depth-18 pass (strict 0.02 EP loss via searchmoves on fenBefore)
  * 3) Follow-up real-sacrifice check (if enabled in BRILLIANT_CONFIG)
  */
 export async function evaluateCandidateWithEngine(

@@ -1,6 +1,7 @@
 import { Chess, type Move, type Square } from 'chess.js';
 import { BRILLIANT_CONFIG, type PieceLetter } from '../config/brilliantConfig';
 import type { OfferedPiece, SacrificeCandidate, UserColor } from '../types/chess';
+import { MissingEngineScoreError } from './brilliantEvaluator';
 import type { UciEngineAdapter } from './uciEngine';
 
 export interface RealSacrificeOutcome {
@@ -10,12 +11,20 @@ export interface RealSacrificeOutcome {
   acceptedLineSan: string[];
 }
 
-export function getUserMaterialBalance(chess: Chess, userColor: UserColor): number {
+const NON_PAWN_PIECE_TYPES = new Set<PieceLetter>(['n', 'b', 'r', 'q']);
+
+/**
+ * Computes material balance counting ONLY pieces (knights, bishops, rooks, queens).
+ * Pawns are excluded so winning pawns back never counts as recovering a sacrificed piece.
+ */
+export function getUserPieceMaterialBalance(chess: Chess, userColor: UserColor): number {
   let balance = 0;
   for (const row of chess.board()) {
     for (const cell of row) {
       if (!cell) continue;
-      const val = BRILLIANT_CONFIG.PIECE_VALUES[cell.type as PieceLetter] ?? 0;
+      const type = cell.type as PieceLetter;
+      if (!NON_PAWN_PIECE_TYPES.has(type)) continue;
+      const val = BRILLIANT_CONFIG.PIECE_VALUES[type] ?? 0;
       balance += cell.color === userColor ? val : -val;
     }
   }
@@ -48,7 +57,7 @@ function pvLanListToSan(startFen: string, pvLan: string[]): string[] {
 async function verifySingleOfferedPiece(
   candidate: SacrificeCandidate,
   offered: OfferedPiece,
-  baselineBalance: number,
+  baselinePieceBalance: number,
   engine: UciEngineAdapter,
   signal?: AbortSignal
 ): Promise<RealSacrificeOutcome> {
@@ -66,7 +75,7 @@ async function verifySingleOfferedPiece(
     };
   }
 
-  const acceptAnalysis = await engine.analyzePosition(
+  let acceptAnalysis = await engine.analyzePosition(
     candidate.fenAfter,
     BRILLIANT_CONFIG.REAL_SACRIFICE_DEPTH,
     1,
@@ -74,8 +83,24 @@ async function verifySingleOfferedPiece(
     { searchMoves: captures.map((m) => m.lan) }
   );
 
+  if (!acceptAnalysis.lines[0]?.score) {
+    if (engine.newGame) await engine.newGame(signal);
+    acceptAnalysis = await engine.analyzePosition(
+      candidate.fenAfter,
+      BRILLIANT_CONFIG.REAL_SACRIFICE_DEPTH,
+      1,
+      signal,
+      { searchMoves: captures.map((m) => m.lan) }
+    );
+  }
+
   const line = acceptAnalysis.lines[0];
-  if (!line || line.pv.length === 0) {
+  if (!line || !line.score) {
+    throw new MissingEngineScoreError(
+      `Stockfish returned no score for accepted sacrifice line on FEN: ${candidate.fenAfter}`
+    );
+  }
+  if (line.pv.length === 0) {
     return {
       isRealSacrifice: false,
       isForcedMate: false,
@@ -86,7 +111,7 @@ async function verifySingleOfferedPiece(
 
   const initialLineSan = pvLanListToSan(candidate.fenAfter, line.pv.slice(0, 8));
 
-  // On fenAfter, it is the opponent's turn: mate <= 0 means opponent is getting mated (forced mate for user)
+  // On fenAfter, it is the opponent's turn: mate <= 0 means forced checkmate for user
   if (line.score.type === 'mate' && line.score.value <= 0) {
     return {
       isRealSacrifice: true,
@@ -165,19 +190,35 @@ async function verifySingleOfferedPiece(
       };
     }
 
+    // Rule 2: Only reject as a trade if the user's FIRST reply after acceptance is a capture.
+    // If they first need a non-capturing move (e.g. check, fork, pin), it is a real sacrifice.
+    if (userMoveIdx === 1 && !userMove.captured) {
+      while (lineSan.length < 6 && pvQueue.length > 0 && !sim.isGameOver()) {
+        const extra = await popAndPlayNext();
+        if (!extra) break;
+      }
+      return {
+        isRealSacrifice: true,
+        isForcedMate: false,
+        verifiedPiece: offered,
+        acceptedLineSan: lineSan.length > 0 ? lineSan : initialLineSan,
+      };
+    }
+
     if (userMoveIdx < maxUserMoves) {
-      // Opponent reply before user's next move
       if (!sim.isGameOver()) {
         const oppReply = await popAndPlayNext();
         if (oppReply) {
-          // If no recapture exchange continues on userMove.to, check if user already won it back
           const nextLanAfterOpp = await peekNextLan();
           const continuingOnSameSquare =
             nextLanAfterOpp !== null &&
             nextLanAfterOpp.slice(2, 4) === userMove.to &&
             oppReply.to === userMove.to;
 
-          if (!continuingOnSameSquare && getUserMaterialBalance(sim, candidate.userColor) >= baselineBalance) {
+          if (
+            !continuingOnSameSquare &&
+            getUserPieceMaterialBalance(sim, candidate.userColor) >= baselinePieceBalance
+          ) {
             return {
               isRealSacrifice: false,
               isForcedMate: false,
@@ -210,7 +251,7 @@ async function verifySingleOfferedPiece(
         }
       }
 
-      if (getUserMaterialBalance(sim, candidate.userColor) >= baselineBalance) {
+      if (getUserPieceMaterialBalance(sim, candidate.userColor) >= baselinePieceBalance) {
         return {
           isRealSacrifice: false,
           isForcedMate: false,
@@ -237,8 +278,11 @@ async function verifySingleOfferedPiece(
 
 /**
  * Checks whether at least one hanging piece in `candidate.offeredPieces` is a real
- * sacrifice (not recovered within the user's next 2 moves once any ongoing
- * exchange finishes, unless the line leads to forced checkmate).
+ * sacrifice:
+ * - Only non-pawn pieces (N, B, R, Q) count when checking if material is recovered.
+ * - Only considered a trade if the user's FIRST reply after acceptance is a capture
+ *   that recovers all piece material within 2 moves once ongoing exchanges finish.
+ * - Never rejected if the line leads to forced checkmate for the user.
  */
 export async function checkRealSacrifice(
   candidate: SacrificeCandidate,
@@ -266,7 +310,7 @@ export async function checkRealSacrifice(
     };
   }
 
-  const baselineBalance = getUserMaterialBalance(
+  const baselinePieceBalance = getUserPieceMaterialBalance(
     new Chess(candidate.fenBefore),
     candidate.userColor
   );
@@ -276,7 +320,7 @@ export async function checkRealSacrifice(
     const outcome = await verifySingleOfferedPiece(
       candidate,
       offered,
-      baselineBalance,
+      baselinePieceBalance,
       engine,
       signal
     );

@@ -55,6 +55,15 @@ function createNodeStockfish(createLineBasedUciEngine) {
   });
 }
 
+function makeBucket() {
+  return { total: 0, correct: 0, falsePositives: 0, missedBrilliants: 0 };
+}
+
+function formatBucket(label, b) {
+  const pct = b.total > 0 ? ((b.correct / b.total) * 100).toFixed(1) : '0.0';
+  return `${label}: ${b.correct}/${b.total} (${pct}%) | FP: ${b.falsePositives} | Missed: ${b.missedBrilliants}`;
+}
+
 try {
   const { analyzePositionSacrifice } = await vite.ssrLoadModule('/src/engine/sacrificeFilter.ts');
   const { evaluateCandidateWithEngine } = await vite.ssrLoadModule('/src/engine/brilliantEvaluator.ts');
@@ -64,13 +73,15 @@ try {
   const examples = JSON.parse(fs.readFileSync(examplesPath, 'utf8'));
   const engine = createNodeStockfish(createLineBasedUciEngine);
 
-  const falsePositives = [];
-  const missedBrilliants = [];
-  let correctCount = 0;
+  const bySource = {
+    chesscom: makeBucket(),
+    assumed: makeBucket(),
+  };
+  const overall = makeBucket();
 
   try {
     for (const ex of examples) {
-      process.stdout.write(`Evaluating ${ex.id}... `);
+      const source = ex.source === 'chesscom' ? 'chesscom' : 'assumed';
       const cand = analyzePositionSacrifice({
         fenBefore: ex.fen,
         san: ex.san,
@@ -90,16 +101,21 @@ try {
           : `rejected at ${outcome.rejectedAt} (epLost=${outcome.epLost.toFixed(3)}, epPlayed=${outcome.epPlayed.toFixed(3)}, line=${outcome.acceptedLineSan.join(' ')})`;
       }
 
-      const match = predicted === ex.brilliant;
-      if (match) {
-        correctCount++;
-        console.log(`[PASS] ${ex.id} -> expected=${ex.brilliant}, got=${predicted} | ${detail}`);
+      overall.total++;
+      bySource[source].total++;
+
+      if (predicted === ex.brilliant) {
+        overall.correct++;
+        bySource[source].correct++;
+        console.log(`[PASS] [${source}] ${ex.id} -> expected=${ex.brilliant}, got=${predicted} | ${detail}`);
       } else if (predicted && !ex.brilliant) {
-        falsePositives.push({ ...ex, detail });
-        console.log(`[FALSE POSITIVE] ${ex.id} -> expected=false, got=true | ${detail}`);
+        overall.falsePositives++;
+        bySource[source].falsePositives++;
+        console.log(`[FALSE POSITIVE] [${source}] ${ex.id} -> expected=false, got=true | ${detail}`);
       } else {
-        missedBrilliants.push({ ...ex, detail });
-        console.log(`[MISSED BRILLIANT] ${ex.id} -> expected=true, got=false | ${detail}`);
+        overall.missedBrilliants++;
+        bySource[source].missedBrilliants++;
+        console.log(`[MISSED BRILLIANT] [${source}] ${ex.id} -> expected=true, got=false | ${detail}`);
       }
     }
   } finally {
@@ -107,12 +123,11 @@ try {
   }
 
   console.log('\n=== Labeled Examples Summary ===');
-  console.log(`Total: ${examples.length}`);
-  console.log(`Correct: ${correctCount}/${examples.length}`);
-  console.log(`False positives: ${falsePositives.length}`);
-  console.log(`Missed brilliants: ${missedBrilliants.length}`);
+  console.log(formatBucket('Source "chesscom"', bySource.chesscom));
+  console.log(formatBucket('Source "assumed" ', bySource.assumed));
+  console.log(formatBucket('Overall          ', overall));
 
-  if (falsePositives.length > 0 || missedBrilliants.length > 0) {
+  if (overall.falsePositives > 0 || overall.missedBrilliants > 0) {
     process.exitCode = 1;
   }
 } finally {

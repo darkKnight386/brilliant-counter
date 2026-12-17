@@ -148,11 +148,9 @@ export function evaluateBrilliantRules(params: {
   userRating?: number | null;
   fastPassTolerance?: boolean;
 }): BrilliantRuleEvaluation {
-  const baseMaxLoss = BRILLIANT_CONFIG.MAX_EP_LOSS;
-
   const maxEpLossAllowed = params.fastPassTolerance
-    ? baseMaxLoss + BRILLIANT_CONFIG.FAST_PASS_EP_LOSS_MARGIN
-    : baseMaxLoss;
+    ? BRILLIANT_CONFIG.FAST_PASS_MAX_EP_LOSS
+    : BRILLIANT_CONFIG.MAX_EP_LOSS;
 
   const minEpAfter = params.fastPassTolerance
     ? BRILLIANT_CONFIG.MIN_EP_AFTER_MOVE - BRILLIANT_CONFIG.FAST_PASS_MIN_EP_MARGIN

@@ -5,7 +5,7 @@
  */
 export const BRILLIANT_CONFIG = {
   /** Bump this string to invalidate old IndexedDB game analysis entries. */
-  ALGORITHM_VERSION: '2.0.0',
+  ALGORITHM_VERSION: '3.1.0',
 
   /** Standard piece values used for static exchange evaluation (SEE) and material balance. */
   PIECE_VALUES: {
@@ -33,10 +33,10 @@ export const BRILLIANT_CONFIG = {
   FAST_DEPTH: 10,
 
   /**
-   * Extra tolerance added during the depth-10 fast pass so deep tactics aren't
-   * prematurely pruned before depth-18 confirmation, while still dropping blunders.
+   * Fast-pass thresholds at depth 10 so deep sacrifices are not misjudged early
+   * and only clear failures are dropped before depth-18 confirmation.
    */
-  FAST_PASS_EP_LOSS_MARGIN: 0.04,
+  FAST_PASS_MAX_EP_LOSS: 0.15,
   FAST_PASS_MIN_EP_MARGIN: 0.1,
   FAST_PASS_MAX_ALT_MARGIN: 0.04,
 
