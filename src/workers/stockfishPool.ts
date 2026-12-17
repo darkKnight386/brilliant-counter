@@ -39,6 +39,7 @@ function createBrowserStockfishWorker(): UciEngineAdapter {
   }
 
   let onLineCb: ((line: string) => void) | null = null;
+  let onErrorCb: ((message: string) => void) | null = null;
   let hasFailed = false;
 
   const adapter = createLineBasedUciEngine({
@@ -48,6 +49,9 @@ function createBrowserStockfishWorker(): UciEngineAdapter {
     },
     subscribe: (cb) => {
       onLineCb = cb;
+    },
+    onError: (cb) => {
+      onErrorCb = cb;
     },
     terminate: () => {
       worker.terminate();
@@ -62,7 +66,9 @@ function createBrowserStockfishWorker(): UciEngineAdapter {
 
   worker.onerror = (event) => {
     hasFailed = true;
-    console.error('Stockfish worker error:', event.message || event);
+    const msg = event.message || 'Stockfish Web Worker encountered an error';
+    console.error('Stockfish worker error:', msg);
+    onErrorCb?.(msg);
   };
 
   return adapter;

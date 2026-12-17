@@ -12,6 +12,8 @@ import {
 import type { BrilliantMove } from '../types/chess';
 import { ChessMiniBoard } from './ChessMiniBoard';
 import {
+  formatAcceptedLine,
+  formatEvalSummary,
   formatMoveNotation,
   formatPieceName,
   formatTimeClassLabel,
@@ -246,11 +248,16 @@ export const GameReplayModal: React.FC<GameReplayModalProps> = ({
             </div>
           </div>
 
-          {/* Right sidebar: move details + move list */}
+          {/* Right sidebar: Why brilliant? + move list */}
           <div className="flex flex-col gap-4">
             <div className="rounded-xl border border-teal-500/25 bg-teal-950/20 p-3.5 text-xs">
-              <div className="mb-2 font-semibold uppercase tracking-wider text-teal-300">
-                Engine Verification
+              <div className="mb-2 flex items-center justify-between font-semibold uppercase tracking-wider text-teal-300">
+                <span>Why brilliant?</span>
+                {move.acceptedLineForcedMate && (
+                  <span className="rounded bg-teal-500/20 px-1.5 py-0.5 text-[10px] text-teal-200">
+                    Forced Mate
+                  </span>
+                )}
               </div>
               <div className="grid grid-cols-2 gap-2 text-slate-300">
                 <div>
@@ -260,20 +267,36 @@ export const GameReplayModal: React.FC<GameReplayModalProps> = ({
                   </span>
                 </div>
                 <div>
-                  <span className="text-slate-400">Eval:</span>{' '}
-                  <span className="font-mono font-semibold text-teal-300">{evalLabel}</span>
-                </div>
-                <div>
-                  <span className="text-slate-400">EP After:</span>{' '}
-                  <span className="font-mono text-slate-100">
-                    {(move.epPlayed * 100).toFixed(1)}%
+                  <span className="text-slate-400">Best Move:</span>{' '}
+                  <span className="font-mono font-semibold text-slate-100">
+                    {move.bestMoveSan}
                   </span>
                 </div>
                 <div>
                   <span className="text-slate-400">EP Lost:</span>{' '}
-                  <span className="font-mono text-slate-100">
-                    {(move.epLost * 100).toFixed(2)}%
+                  <span className="font-mono font-semibold text-teal-300">
+                    {move.epLost.toFixed(3)} ({(move.epLost * 100).toFixed(2)}%)
                   </span>
+                </div>
+                <div>
+                  <span className="text-slate-400">Eval:</span>{' '}
+                  <span className="font-mono font-semibold text-teal-300">
+                    {formatEvalSummary(move.evalBefore)} → {formatEvalSummary(move.evalAfter ?? { cp: move.scoreCpAfter, mate: move.mateAfter })}
+                  </span>
+                </div>
+              </div>
+              <div className="mt-2.5 border-t border-teal-500/20 pt-2 text-slate-300">
+                <div className="mb-0.5 text-[11px] font-medium text-slate-400">
+                  If sacrifice is accepted:
+                </div>
+                <div className="font-mono text-[11px] text-teal-200">
+                  {move.acceptedLineSan && move.acceptedLineSan.length > 0
+                    ? formatAcceptedLine(
+                        move.acceptedLineSan,
+                        move.moveNumber,
+                        move.userColor
+                      )
+                    : evalLabel}
                 </div>
               </div>
             </div>

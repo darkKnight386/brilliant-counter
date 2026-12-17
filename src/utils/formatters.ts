@@ -1,5 +1,48 @@
 import type { PieceLetter } from '../config/brilliantConfig';
-import type { TimeClass } from '../types/chess';
+import type { EngineEvalSummary, TimeClass } from '../types/chess';
+
+export function formatEvalSummary(evalSummary: EngineEvalSummary | undefined): string {
+  if (!evalSummary) return '—';
+  if (evalSummary.mate !== null) {
+    if (evalSummary.mate === 0) return '#';
+    return evalSummary.mate > 0 ? `+M${evalSummary.mate}` : `-M${Math.abs(evalSummary.mate)}`;
+  }
+  if (evalSummary.cp !== null) {
+    const pawns = evalSummary.cp / 100;
+    return `${pawns >= 0 ? '+' : ''}${pawns.toFixed(2)}`;
+  }
+  return '—';
+}
+
+export function formatAcceptedLine(
+  lineSan: string[],
+  moveNumber: number,
+  userColor: 'w' | 'b'
+): string {
+  if (!lineSan || lineSan.length === 0) return '—';
+  const parts: string[] = [];
+  // After Black's move N..., White's response begins move N+1.
+  let curMove = userColor === 'b' ? moveNumber + 1 : moveNumber;
+  // Accepted line starts with the opponent's capture after user's move
+  let turn: 'w' | 'b' = userColor === 'w' ? 'b' : 'w';
+
+  for (let i = 0; i < lineSan.length; i++) {
+    const san = lineSan[i];
+    if (turn === 'w') {
+      parts.push(`${curMove}. ${san}`);
+      turn = 'b';
+    } else {
+      if (i === 0) {
+        parts.push(`${curMove}... ${san}`);
+      } else {
+        parts.push(san);
+      }
+      curMove++;
+      turn = 'w';
+    }
+  }
+  return parts.join(' ');
+}
 
 export function formatDurationMs(ms: number | null): string {
   if (ms === null || !Number.isFinite(ms)) return 'Estimating...';

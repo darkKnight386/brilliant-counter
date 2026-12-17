@@ -1,6 +1,6 @@
 import { Chess, type Move, type PieceSymbol, type Square } from 'chess.js';
 import { BRILLIANT_CONFIG, type PieceLetter } from '../config/brilliantConfig';
-import type { SacrificeCandidate, UserColor } from '../types/chess';
+import type { OfferedPiece, SacrificeCandidate, UserColor } from '../types/chess';
 import { isOpeningTheoryPosition } from './openingBook';
 
 const NON_PAWN_PIECES = new Set<PieceSymbol>(['n', 'b', 'r', 'q']);
@@ -185,12 +185,7 @@ export function analyzePositionSacrifice(input: AnalyzeMoveInput): SacrificeCand
   const chessAfter = new Chess(fenAfter);
   const oppColor = input.userColor === 'w' ? 'b' : 'w';
 
-  let bestCandidate: {
-    square: Square;
-    piece: PieceLetter;
-    maxMaterialLost: number;
-    netSacrifice: number;
-  } | null = null;
+  const offeredPieces: OfferedPiece[] = [];
 
   const board = chessAfter.board();
   // Create a clean original chessBefore instance for trap/hanging checks
@@ -225,24 +220,29 @@ export function analyzePositionSacrifice(input: AnalyzeMoveInput): SacrificeCand
         }
       }
 
-      if (
-        !bestCandidate ||
-        netSacrifice > bestCandidate.netSacrifice ||
-        (netSacrifice === bestCandidate.netSacrifice && cell.square === move.to)
-      ) {
-        bestCandidate = {
-          square: cell.square,
-          piece: cell.type as PieceLetter,
-          maxMaterialLost: lossAfter,
-          netSacrifice,
-        };
-      }
+      offeredPieces.push({
+        square: cell.square,
+        piece: cell.type as PieceLetter,
+        maxMaterialLost: lossAfter,
+        netSacrifice,
+      });
     }
   }
 
-  if (!bestCandidate) {
+  if (offeredPieces.length === 0) {
     return null;
   }
+
+  offeredPieces.sort((a, b) => {
+    if (b.netSacrifice !== a.netSacrifice) {
+      return b.netSacrifice - a.netSacrifice;
+    }
+    if (a.square === move.to && b.square !== move.to) return -1;
+    if (b.square === move.to && a.square !== move.to) return 1;
+    return 0;
+  });
+
+  const bestCandidate = offeredPieces[0];
 
   return {
     ply: input.ply,
@@ -261,6 +261,7 @@ export function analyzePositionSacrifice(input: AnalyzeMoveInput): SacrificeCand
     maxMaterialLost: bestCandidate.maxMaterialLost,
     capturedValue,
     netSacrifice: bestCandidate.netSacrifice,
+    offeredPieces,
   };
 }
 

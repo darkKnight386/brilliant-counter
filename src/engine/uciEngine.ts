@@ -5,12 +5,18 @@ export interface EngineAnalysisResult {
   lines: ParsedUciInfo[];
 }
 
+export interface AnalyzePositionOptions {
+  searchMoves?: string[];
+}
+
 export interface UciEngineAdapter {
+  newGame?: (signal?: AbortSignal) => Promise<void>;
   analyzePosition(
     fen: string,
     depth: number,
     multiPv: number,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    options?: AnalyzePositionOptions
   ): Promise<EngineAnalysisResult>;
   terminate(): void;
 }
@@ -18,6 +24,7 @@ export interface UciEngineAdapter {
 export interface LineTransport {
   send: (command: string) => void;
   subscribe: (onLine: (line: string) => void) => void;
+  onError?: (cb: (message: string) => void) => void;
   terminate: () => void;
 }
 
@@ -32,12 +39,30 @@ export function createLineBasedUciEngine(transport: LineTransport): UciEngineAda
   let currentMultiPv = 1;
   let terminated = false;
   let activeLineConsumer: ((line: string) => void) | null = null;
+  let activeErrorRejecter: ((err: Error) => void) | null = null;
   let queue: Promise<void> = Promise.resolve();
+
+  const failActive = (message: string) => {
+    const reject = activeErrorRejecter;
+    activeLineConsumer = null;
+    activeErrorRejecter = null;
+    reject?.(new EngineLoadError(message));
+  };
 
   transport.subscribe((rawLine) => {
     const line = rawLine.trim();
     if (!line) return;
+    if (line.startsWith('info string CRITICAL ERROR:')) {
+      failActive(line);
+      return;
+    }
     activeLineConsumer?.(line);
+  });
+
+  transport.onError?.((message) => {
+    if (!terminated) {
+      failActive(message);
+    }
   });
 
   function waitForToken(
@@ -53,13 +78,20 @@ export function createLineBasedUciEngine(transport: LineTransport): UciEngineAda
 
       const timer = setTimeout(() => {
         activeLineConsumer = null;
+        activeErrorRejecter = null;
         reject(new EngineLoadError(`Stockfish timed out waiting for "${expectedToken}".`));
       }, timeoutMs);
+
+      activeErrorRejecter = (err) => {
+        clearTimeout(timer);
+        reject(err);
+      };
 
       activeLineConsumer = (line) => {
         if (line === expectedToken || line.startsWith(`${expectedToken} `)) {
           clearTimeout(timer);
           activeLineConsumer = null;
+          activeErrorRejecter = null;
           resolve();
         }
       };
@@ -90,7 +122,20 @@ export function createLineBasedUciEngine(transport: LineTransport): UciEngineAda
   }
 
   return {
-    analyzePosition(fen, depth, multiPv, signal) {
+    newGame(signal) {
+      return runExclusive(async () => {
+        await readyPromise;
+        if (terminated) {
+          throw new EngineLoadError('Stockfish engine has been terminated.');
+        }
+        if (signal?.aborted) {
+          throw new DOMException('Aborted', 'AbortError');
+        }
+        await waitForToken('readyok', ['ucinewgame', 'isready']);
+      });
+    },
+
+    analyzePosition(fen, depth, multiPv, signal, options) {
       return runExclusive(async () => {
         await readyPromise;
 
@@ -116,6 +161,7 @@ export function createLineBasedUciEngine(transport: LineTransport): UciEngineAda
           const cleanup = () => {
             signal?.removeEventListener('abort', onAbort);
             activeLineConsumer = null;
+            activeErrorRejecter = null;
           };
 
           const onAbort = () => {
@@ -130,6 +176,12 @@ export function createLineBasedUciEngine(transport: LineTransport): UciEngineAda
           };
 
           signal?.addEventListener('abort', onAbort, { once: true });
+
+          activeErrorRejecter = (err) => {
+            aborted = true;
+            cleanup();
+            reject(err);
+          };
 
           activeLineConsumer = (line) => {
             if (aborted) return;
@@ -161,7 +213,12 @@ export function createLineBasedUciEngine(transport: LineTransport): UciEngineAda
           };
 
           transport.send(`position fen ${fen}`);
-          transport.send(`go depth ${depth}`);
+          const searchMoves = options?.searchMoves?.filter(Boolean);
+          const goCmd =
+            searchMoves && searchMoves.length > 0
+              ? `go depth ${depth} searchmoves ${searchMoves.join(' ')}`
+              : `go depth ${depth}`;
+          transport.send(goCmd);
         });
       });
     },
@@ -169,6 +226,7 @@ export function createLineBasedUciEngine(transport: LineTransport): UciEngineAda
     terminate() {
       terminated = true;
       activeLineConsumer = null;
+      activeErrorRejecter = null;
       transport.terminate();
     },
   };

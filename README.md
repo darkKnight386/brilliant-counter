@@ -56,6 +56,7 @@ Every future `git push origin main` will automatically re-run tests, rebuild, an
 ```powershell
 npm install
 npm test          # Run Vitest unit & real Stockfish integration tests
+npm run eval:examples  # Report false positives & missed brilliants on labeled examples
 npm run dev       # Start dev server at http://localhost:5173/brilliant-counter/
 npm run build     # Typecheck + production build into dist/
 npm run preview   # Preview production build under /brilliant-counter/

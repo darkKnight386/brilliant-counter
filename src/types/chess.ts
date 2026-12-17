@@ -38,6 +38,13 @@ export type ChessComErrorCode =
   | 'NETWORK_ERROR'
   | 'INVALID_INPUT';
 
+export interface OfferedPiece {
+  square: string;
+  piece: PieceLetter;
+  maxMaterialLost: number;
+  netSacrifice: number;
+}
+
 export interface SacrificeCandidate {
   ply: number;
   moveNumber: number;
@@ -55,6 +62,12 @@ export interface SacrificeCandidate {
   maxMaterialLost: number;
   capturedValue: number;
   netSacrifice: number;
+  offeredPieces: OfferedPiece[];
+}
+
+export interface EngineEvalSummary {
+  cp: number | null;
+  mate: number | null;
 }
 
 export interface BrilliantMove {
@@ -90,6 +103,13 @@ export interface BrilliantMove {
   epLost: number;
   scoreCpAfter: number | null;
   mateAfter: number | null;
+
+  bestMoveSan: string;
+  bestMoveLan: string;
+  evalBefore: EngineEvalSummary;
+  evalAfter: EngineEvalSummary;
+  acceptedLineSan: string[];
+  acceptedLineForcedMate: boolean;
 }
 
 export interface AnalyzedGameRecord {

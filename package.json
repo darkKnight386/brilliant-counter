@@ -11,7 +11,8 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "copy:stockfish": "node scripts/copy-stockfish.mjs",
-    "build:openings": "node scripts/build-openings.mjs"
+    "build:openings": "node scripts/build-openings.mjs",
+    "eval:examples": "node scripts/eval-labeled-examples.mjs"
   },
   "dependencies": {
     "chess.js": "^1.4.0",

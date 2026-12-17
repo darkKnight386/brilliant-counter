@@ -5,6 +5,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { HomePage } from '../HomePage';
 import { ResultsPage } from '../ResultsPage';
 import { Footer } from '../Footer';
+import { formatAcceptedLine } from '../../utils/formatters';
 import type { AnalysisSummary } from '../../engine/analysisRunner';
 
 const emptySummary: AnalysisSummary = {
@@ -65,6 +66,12 @@ const sampleSummary: AnalysisSummary = {
       epLost: 0,
       scoreCpAfter: null,
       mateAfter: 2,
+      bestMoveSan: 'Nxe5',
+      bestMoveLan: 'f3e5',
+      evalBefore: { cp: null, mate: 3 },
+      evalAfter: { cp: null, mate: 2 },
+      acceptedLineSan: ['Bxd1', 'Bxf7+', 'Ke7', 'Nd5#'],
+      acceptedLineForcedMate: true,
     },
   ],
 };
@@ -106,11 +113,13 @@ describe('UI pages and components', () => {
     expect(screen.getByText(/No brilliant moves found in this batch/i)).toBeInTheDocument();
   });
 
-  it('renders ResultsPage gallery and opens GameReplayModal on card click', () => {
+  it('renders ResultsPage gallery with Why brilliant? panel and opens GameReplayModal on card click', () => {
     render(<ResultsPage summary={sampleSummary} onNewSearch={() => {}} />);
     expect(screen.getByTestId('total-brilliant-count')).toHaveTextContent('1');
     expect(screen.getByText('5.0')).toBeInTheDocument();
-    expect(screen.getByText('Queen')).toBeInTheDocument();
+    expect(screen.getAllByText('Queen').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/Why brilliant\?/i)).toBeInTheDocument();
+    expect(screen.getByText(/5\.\.\. Bxd1 6\. Bxf7\+ Ke7 7\. Nd5#/i)).toBeInTheDocument();
 
     const card = screen.getByRole('button', { name: /5\. Nxe5!!/i });
     fireEvent.click(card);
@@ -118,5 +127,14 @@ describe('UI pages and components', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Next move/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Previous move/i })).toBeInTheDocument();
+  });
+
+  it('formats accepted sacrifice lines with accurate move numbers for White and Black', () => {
+    expect(formatAcceptedLine(['Bxd1', 'Bxf7+', 'Ke7', 'Nd5#'], 5, 'w')).toBe(
+      '5... Bxd1 6. Bxf7+ Ke7 7. Nd5#'
+    );
+    expect(formatAcceptedLine(['Rxe5', 'Rc1+', 'Re1', 'Rxe1#'], 27, 'b')).toBe(
+      '28. Rxe5 Rc1+ 29. Re1 Rxe1#'
+    );
   });
 });

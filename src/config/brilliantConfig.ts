@@ -5,9 +5,9 @@
  */
 export const BRILLIANT_CONFIG = {
   /** Bump this string to invalidate old IndexedDB game analysis entries. */
-  ALGORITHM_VERSION: '1.0.0',
+  ALGORITHM_VERSION: '2.0.0',
 
-  /** Standard piece values used for static exchange evaluation (SEE). */
+  /** Standard piece values used for static exchange evaluation (SEE) and material balance. */
   PIECE_VALUES: {
     p: 1,
     n: 3,
@@ -34,26 +34,20 @@ export const BRILLIANT_CONFIG = {
 
   /**
    * Extra tolerance added during the depth-10 fast pass so deep tactics aren't
-   * prematurely pruned before depth-16 confirmation, while still dropping blunders.
+   * prematurely pruned before depth-18 confirmation, while still dropping blunders.
    */
   FAST_PASS_EP_LOSS_MARGIN: 0.04,
   FAST_PASS_MIN_EP_MARGIN: 0.1,
   FAST_PASS_MAX_ALT_MARGIN: 0.04,
 
   /** Confirmation search depth for candidates that survive the fast pass. */
-  CONFIRM_DEPTH: 16,
+  CONFIRM_DEPTH: 18,
 
   /** Logistic coefficient for converting centipawns to expected points (Lichess/Chess.com scale). */
   EXPECTED_POINTS_COEFF: 0.00368208,
 
-  /** Maximum expected-points loss vs. best move for standard-rated players (>= 1200). */
-  MAX_EP_LOSS_STANDARD: 0.02,
-
-  /** Looser expected-points loss threshold for players rated below RATING_THRESHOLD_LOW. */
-  MAX_EP_LOSS_UNDER_1200: 0.04,
-
-  /** Rating boundary below which MAX_EP_LOSS_UNDER_1200 applies. */
-  RATING_THRESHOLD_LOW: 1200,
+  /** Maximum expected-points loss vs. best move (strict 0.02 for all ratings). */
+  MAX_EP_LOSS: 0.02,
 
   /** Minimum expected points in the position after playing the move (not lost afterwards). */
   MIN_EP_AFTER_MOVE: 0.45,
@@ -63,6 +57,15 @@ export const BRILLIANT_CONFIG = {
    * completely winning without playing the sacrifice).
    */
   MAX_BEST_ALT_EP: 0.92,
+
+  /** Toggle the Step 2 follow-up "real sacrifice" check (rejects trades won back within 2 moves). */
+  ENABLE_REAL_SACRIFICE_CHECK: true,
+
+  /** Search depth used to play out the opponent-accepts-sacrifice line. */
+  REAL_SACRIFICE_DEPTH: 14,
+
+  /** Maximum number of user moves after acceptance to check for material recovery. */
+  REAL_SACRIFICE_LOOKAHEAD_USER_MOVES: 2,
 
   /** Maximum number of Stockfish Web Workers in the pool. */
   MAX_ENGINE_WORKERS: 4,

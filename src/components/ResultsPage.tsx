@@ -9,7 +9,9 @@ import {
 import type { AnalysisSummary } from '../engine/analysisRunner';
 import type { BrilliantMove } from '../types/chess';
 import {
+  formatAcceptedLine,
   formatDurationMs,
+  formatEvalSummary,
   formatMoveNotation,
   formatPieceGlyph,
   formatPieceName,
@@ -250,7 +252,57 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({ summary, onNewSearch }
                     ) : null}
                   </div>
 
-                  <div className="mt-2 flex items-center justify-between border-t border-slate-800/80 pt-2.5 text-xs text-slate-400">
+                  {/* Why brilliant? panel */}
+                  <div className="mt-3 rounded-xl border border-teal-500/20 bg-slate-950/75 p-2.5 text-[11px]">
+                    <div className="mb-1.5 flex items-center justify-between font-semibold uppercase tracking-wider text-teal-300">
+                      <span>Why brilliant?</span>
+                      {move.acceptedLineForcedMate && (
+                        <span className="rounded bg-teal-500/20 px-1.5 py-0.5 text-[10px] text-teal-200">
+                          Forced Mate
+                        </span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-slate-300">
+                      <div>
+                        <span className="text-slate-500">Sacrifice:</span>{' '}
+                        <span className="font-semibold text-slate-100">
+                          {formatPieceName(move.sacrificedPiece)} ({move.sacrificedSquare})
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500">Best:</span>{' '}
+                        <span className="font-mono font-semibold text-slate-100">
+                          {move.bestMoveSan}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500">EP lost:</span>{' '}
+                        <span className="font-mono font-semibold text-teal-300">
+                          {move.epLost.toFixed(3)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-500">Eval:</span>{' '}
+                        <span className="font-mono text-slate-100">
+                          {formatEvalSummary(move.evalBefore)} → {formatEvalSummary(move.evalAfter)}
+                        </span>
+                      </div>
+                    </div>
+                    {move.acceptedLineSan && move.acceptedLineSan.length > 0 && (
+                      <div className="mt-1.5 border-t border-slate-800/80 pt-1.5 text-slate-400">
+                        <span className="text-slate-500">If accepted:</span>{' '}
+                        <span className="font-mono text-slate-200">
+                          {formatAcceptedLine(
+                            move.acceptedLineSan,
+                            move.moveNumber,
+                            move.userColor
+                          )}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="mt-2.5 flex items-center justify-between border-t border-slate-800/80 pt-2.5 text-xs text-slate-400">
                     <span>
                       {formatTimeClassLabel(move.timeClass)} • {formatUnixDate(move.endTime)}
                     </span>

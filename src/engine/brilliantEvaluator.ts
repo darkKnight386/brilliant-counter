@@ -1,11 +1,14 @@
 import { BRILLIANT_CONFIG } from '../config/brilliantConfig';
-import type { SacrificeCandidate } from '../types/chess';
+import type { EngineEvalSummary, OfferedPiece, SacrificeCandidate } from '../types/chess';
+import { checkRealSacrifice } from './realSacrificeCheck';
 import type { UciEngineAdapter } from './uciEngine';
 import {
   evaluateBrilliantRules,
   fenSideToMove,
+  scoreToEvalSummary,
   scoreToExpectedPoints,
   scoreToUserCentipawns,
+  uciToSan,
   type UciScore,
 } from './uciParser';
 
@@ -16,11 +19,18 @@ export interface DepthPassResult {
   epLost: number;
   scoreCpAfter: number | null;
   mateAfter: number | null;
+  bestMoveLan: string;
+  bestMoveSan: string;
+  evalBefore: EngineEvalSummary;
+  evalAfter: EngineEvalSummary;
   isBrilliant: boolean;
 }
 
 export interface EngineCandidateOutcome extends DepthPassResult {
-  rejectedAt: 'fast-pass' | 'confirm-pass' | null;
+  rejectedAt: 'fast-pass' | 'confirm-pass' | 'real-sacrifice' | null;
+  verifiedSacrificePiece: OfferedPiece;
+  acceptedLineSan: string[];
+  acceptedLineForcedMate: boolean;
 }
 
 async function runEvaluationPass(
@@ -47,25 +57,30 @@ async function runEvaluationPass(
       epLost: 0.5,
       scoreCpAfter: null,
       mateAfter: null,
+      bestMoveLan: candidate.lan,
+      bestMoveSan: candidate.san,
+      evalBefore: { cp: null, mate: null },
+      evalAfter: { cp: null, mate: null },
       isBrilliant: false,
     };
   }
 
   const line2 = beforeAnalysis.lines[1];
   const sideBefore = fenSideToMove(candidate.fenBefore);
-  const sideAfter = fenSideToMove(candidate.fenAfter);
 
-  const pv1Move = line1.pv[0];
-  const pv2Move = line2?.pv[0];
+  const pv1Move = line1.pv[0] ?? '';
+  const pv2Move = line2?.pv[0] ?? '';
+  const bestMoveLan = pv1Move || candidate.lan;
+  const bestMoveSan = uciToSan(candidate.fenBefore, bestMoveLan);
 
   const ep1 = scoreToExpectedPoints(line1.score, sideBefore, candidate.userColor);
   const ep2 = line2 ? scoreToExpectedPoints(line2.score, sideBefore, candidate.userColor) : ep1;
+  const evalBefore = scoreToEvalSummary(line1.score, sideBefore, candidate.userColor);
 
   let epBest: number;
   let epPlayed: number;
   let epBestAlternative: number;
   let playedScore: UciScore;
-  let playedScoreSide = sideBefore;
 
   if (candidate.lan === pv1Move) {
     epBest = ep1;
@@ -78,7 +93,6 @@ async function runEvaluationPass(
     epBestAlternative = ep1;
     playedScore = line2.score;
   } else {
-    // Early short-circuit: if best move other than played move already exceeds winning threshold
     const maxAltBound = fastPassTolerance
       ? Math.min(0.99, BRILLIANT_CONFIG.MAX_BEST_ALT_EP + BRILLIANT_CONFIG.FAST_PASS_MAX_ALT_MARGIN)
       : BRILLIANT_CONFIG.MAX_BEST_ALT_EP;
@@ -91,15 +105,25 @@ async function runEvaluationPass(
         epLost: ep1,
         scoreCpAfter: null,
         mateAfter: null,
+        bestMoveLan,
+        bestMoveSan,
+        evalBefore,
+        evalAfter: { cp: null, mate: null },
         isBrilliant: false,
       };
     }
 
-    // Played move was not in top 2 -> evaluate position after the move
-    const afterAnalysis = await engine.analyzePosition(candidate.fenAfter, depth, 1, signal);
-    const afterLine = afterAnalysis.lines[0];
+    // Fair same-depth comparison from fenBefore using UCI "searchmoves"
+    const playedAnalysis = await engine.analyzePosition(
+      candidate.fenBefore,
+      depth,
+      1,
+      signal,
+      { searchMoves: [candidate.lan] }
+    );
+    const playedLine = playedAnalysis.lines[0];
 
-    if (!afterLine) {
+    if (!playedLine) {
       return {
         epBest: ep1,
         epPlayed: 0,
@@ -107,15 +131,18 @@ async function runEvaluationPass(
         epLost: ep1,
         scoreCpAfter: null,
         mateAfter: null,
+        bestMoveLan,
+        bestMoveSan,
+        evalBefore,
+        evalAfter: { cp: null, mate: null },
         isBrilliant: false,
       };
     }
 
-    epPlayed = scoreToExpectedPoints(afterLine.score, sideAfter, candidate.userColor);
+    epPlayed = scoreToExpectedPoints(playedLine.score, sideBefore, candidate.userColor);
     epBest = Math.max(ep1, epPlayed);
     epBestAlternative = ep1;
-    playedScore = afterLine.score;
-    playedScoreSide = sideAfter;
+    playedScore = playedLine.score;
   }
 
   const ruleEval = evaluateBrilliantRules({
@@ -126,13 +153,9 @@ async function runEvaluationPass(
     fastPassTolerance,
   });
 
-  const scoreCpAfter = scoreToUserCentipawns(playedScore, playedScoreSide, candidate.userColor);
-  const mateAfter =
-    playedScore.type === 'mate'
-      ? playedScoreSide === candidate.userColor
-        ? playedScore.value
-        : -playedScore.value
-      : null;
+  const evalAfter = scoreToEvalSummary(playedScore, sideBefore, candidate.userColor);
+  const scoreCpAfter = scoreToUserCentipawns(playedScore, sideBefore, candidate.userColor);
+  const mateAfter = evalAfter.mate;
 
   return {
     epBest,
@@ -141,13 +164,19 @@ async function runEvaluationPass(
     epLost: ruleEval.epLost,
     scoreCpAfter,
     mateAfter,
+    bestMoveLan,
+    bestMoveSan,
+    evalBefore,
+    evalAfter,
     isBrilliant: ruleEval.isBrilliant,
   };
 }
 
 /**
- * Evaluates a Step 1 candidate using a fast depth-10 pass followed by a depth-16
- * confirmation pass on survivors.
+ * Evaluates a Step 1 candidate using:
+ * 1) Fast depth-10 pass
+ * 2) Confirmation depth-18 pass (using searchmoves on fenBefore for fair comparison)
+ * 3) Follow-up real-sacrifice check (if enabled in BRILLIANT_CONFIG)
  */
 export async function evaluateCandidateWithEngine(
   candidate: SacrificeCandidate,
@@ -155,6 +184,17 @@ export async function evaluateCandidateWithEngine(
   engine: UciEngineAdapter,
   signal?: AbortSignal
 ): Promise<EngineCandidateOutcome> {
+  if (engine.newGame) {
+    await engine.newGame(signal);
+  }
+
+  const defaultPiece: OfferedPiece = candidate.offeredPieces?.[0] ?? {
+    square: candidate.sacrificedSquare,
+    piece: candidate.sacrificedPiece,
+    maxMaterialLost: candidate.maxMaterialLost,
+    netSacrifice: candidate.netSacrifice,
+  };
+
   const fastResult = await runEvaluationPass(
     candidate,
     BRILLIANT_CONFIG.FAST_DEPTH,
@@ -169,6 +209,9 @@ export async function evaluateCandidateWithEngine(
       ...fastResult,
       isBrilliant: false,
       rejectedAt: 'fast-pass',
+      verifiedSacrificePiece: defaultPiece,
+      acceptedLineSan: [],
+      acceptedLineForcedMate: false,
     };
   }
 
@@ -181,8 +224,35 @@ export async function evaluateCandidateWithEngine(
     signal
   );
 
+  if (!confirmResult.isBrilliant) {
+    return {
+      ...confirmResult,
+      isBrilliant: false,
+      rejectedAt: 'confirm-pass',
+      verifiedSacrificePiece: defaultPiece,
+      acceptedLineSan: [],
+      acceptedLineForcedMate: false,
+    };
+  }
+
+  const sacrificeOutcome = await checkRealSacrifice(candidate, engine, signal);
+  if (!sacrificeOutcome.isRealSacrifice) {
+    return {
+      ...confirmResult,
+      isBrilliant: false,
+      rejectedAt: 'real-sacrifice',
+      verifiedSacrificePiece: sacrificeOutcome.verifiedPiece,
+      acceptedLineSan: sacrificeOutcome.acceptedLineSan,
+      acceptedLineForcedMate: sacrificeOutcome.isForcedMate,
+    };
+  }
+
   return {
     ...confirmResult,
-    rejectedAt: confirmResult.isBrilliant ? null : 'confirm-pass',
+    isBrilliant: true,
+    rejectedAt: null,
+    verifiedSacrificePiece: sacrificeOutcome.verifiedPiece,
+    acceptedLineSan: sacrificeOutcome.acceptedLineSan,
+    acceptedLineForcedMate: sacrificeOutcome.isForcedMate,
   };
 }

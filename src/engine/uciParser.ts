@@ -1,5 +1,6 @@
+import { Chess } from 'chess.js';
 import { BRILLIANT_CONFIG } from '../config/brilliantConfig';
-import type { UserColor } from '../types/chess';
+import type { EngineEvalSummary, UserColor } from '../types/chess';
 
 export type UciScore =
   | { type: 'cp'; value: number }
@@ -78,6 +79,21 @@ export function scoreToUserCentipawns(
 }
 
 /**
+ * Converts a UCI score into a user-POV evaluation summary `{ cp, mate }`.
+ */
+export function scoreToEvalSummary(
+  score: UciScore,
+  sideToMove: UserColor,
+  userColor: UserColor
+): EngineEvalSummary {
+  const povSign = sideToMove === userColor ? 1 : -1;
+  if (score.type === 'mate') {
+    return { cp: null, mate: score.value * povSign };
+  }
+  return { cp: score.value * povSign, mate: null };
+}
+
+/**
  * Converts a UCI score from `sideToMove`'s POV into expected points [0, 1]
  * from `userColor`'s POV. Mate scores map to 1 (user wins) or 0 (user loses).
  */
@@ -102,6 +118,23 @@ export function scoreToExpectedPoints(
   return centipawnsToExpectedPoints(userCp);
 }
 
+/**
+ * Converts a UCI LAN move (e.g. "d3b5" or "e7e8q") to SAN in the given FEN.
+ */
+export function uciToSan(fen: string, lan: string): string {
+  if (!lan || lan.length < 4) return lan;
+  try {
+    const chess = new Chess(fen);
+    const from = lan.slice(0, 2);
+    const to = lan.slice(2, 4);
+    const promotion = lan.length > 4 ? lan[4] : undefined;
+    const move = chess.move({ from, to, promotion });
+    return move ? move.san : lan;
+  } catch {
+    return lan;
+  }
+}
+
 export interface BrilliantRuleEvaluation {
   isBrilliant: boolean;
   epLost: number;
@@ -112,13 +145,10 @@ export function evaluateBrilliantRules(params: {
   epBest: number;
   epPlayed: number;
   epBestAlternative: number;
-  userRating: number | null;
+  userRating?: number | null;
   fastPassTolerance?: boolean;
 }): BrilliantRuleEvaluation {
-  const baseMaxLoss =
-    params.userRating !== null && params.userRating < BRILLIANT_CONFIG.RATING_THRESHOLD_LOW
-      ? BRILLIANT_CONFIG.MAX_EP_LOSS_UNDER_1200
-      : BRILLIANT_CONFIG.MAX_EP_LOSS_STANDARD;
+  const baseMaxLoss = BRILLIANT_CONFIG.MAX_EP_LOSS;
 
   const maxEpLossAllowed = params.fastPassTolerance
     ? baseMaxLoss + BRILLIANT_CONFIG.FAST_PASS_EP_LOSS_MARGIN
