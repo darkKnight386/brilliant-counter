@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Sparkles, UserRound } from 'lucide-react';
+import { Search, Sparkles, UserRound } from 'lucide-react';
 import {
   ChessComApiError,
   fetchPlayerGames,
@@ -21,6 +21,7 @@ import {
 import { Footer } from './components/Footer';
 import { HomePage } from './components/HomePage';
 import { PlayerDetailsPage } from './components/PlayerDetailsPage';
+import { PlayerLookupCard } from './components/PlayerLookupCard';
 import { ProgressPage } from './components/ProgressPage';
 import { ResultsPage } from './components/ResultsPage';
 import {
@@ -143,6 +144,12 @@ export function App() {
   const [accuracySummary, setAccuracySummary] = useState<PlayerAccuracySummary | null>(null);
   const [accuracyProgress, setAccuracyProgress] = useState<PhaseAccuracyProgress | null>(null);
   const [accuracyError, setAccuracyError] = useState<string | null>(null);
+
+  const [lookupProfile, setLookupProfile] = useState<PlayerProfile | null>(null);
+  const [lookupGames, setLookupGames] = useState<AnalyzedGameRecord[]>([]);
+  const [lookupLoading, setLookupLoading] = useState(false);
+  const [lookupStatus, setLookupStatus] = useState<string | null>(null);
+  const [lookupError, setLookupError] = useState<string | null>(null);
 
   const runnerRef = useRef<AnalysisRunner | null>(null);
   const fetchAbortRef = useRef<AbortController | null>(null);
@@ -326,10 +333,7 @@ export function App() {
         }
 
         const initialRoute = parseHashRoute();
-        if ((initialRoute === 'results' || initialRoute === 'details') && !lastSummary) {
-          setRoute('home');
-          setHashRoute('home');
-        } else if (initialRoute === 'analyze' && !activeJob) {
+        if (initialRoute === 'analyze' && !activeJob) {
           setRoute('home');
           setHashRoute('home');
         }
@@ -346,6 +350,9 @@ export function App() {
     engineVariant: StockfishVariant;
   }) => {
     setErrorMessage(null);
+    setLookupProfile(null);
+    setLookupGames([]);
+    setLookupError(null);
     accuracyRunnerRef.current?.cancel();
     accuracyRunnerRef.current = null;
     setAccuracySummary(null);
@@ -463,27 +470,147 @@ export function App() {
     setHashRoute('home');
   };
 
+  const handleQuickLookupDetails = useCallback(
+    async (params: { username: string; limit: 50 | 200; timeControl: TimeControlFilter }) => {
+      setLookupError(null);
+      let normalized: string;
+      try {
+        normalized = normalizeUsername(params.username);
+      } catch (err) {
+        setLookupError(mapErrorToFriendlyMessage(err));
+        return;
+      }
+
+      accuracyRunnerRef.current?.cancel();
+      accuracyRunnerRef.current = null;
+      setAccuracySummary(null);
+      setAccuracyProgress(null);
+      setAccuracyError(null);
+      setLookupLoading(true);
+      setLookupStatus(`Looking up "${normalized}" on Chess.com...`);
+
+      try {
+        const fetchedProfile = await fetchPlayerProfile(normalized);
+        setLookupStatus('Fetching ratings & recent games...');
+
+        const statsPromise = fetchPlayerStats(normalized)
+          .then(async (stats) => {
+            setPlayerStats(stats);
+            await savePlayerStats(normalized, stats).catch(() => {});
+            return stats;
+          })
+          .catch(() => null);
+
+        const gamesResult = await fetchPlayerGames(normalized, {
+          limit: params.limit,
+          timeControl: params.timeControl,
+          onStatus: ({ monthsChecked, totalMonths, collected }) => {
+            setLookupStatus(
+              `Scanning archive ${monthsChecked} of ${totalMonths} (${collected} games found)...`
+            );
+          },
+        });
+
+        await statsPromise;
+        const convertedRecords: AnalyzedGameRecord[] = gamesResult.games.map((g) => ({
+          cacheKey: `lookup::${gamesResult.username}::${g.url}`,
+          gameUrl: g.url,
+          username: gamesResult.username,
+          algorithmVersion: 'lookup',
+          endTime: g.endTime,
+          timeClass: g.timeClass,
+          userColor: g.userColor,
+          userRating: g.userRating,
+          opponentUsername: g.opponentUsername,
+          opponentRating: g.opponentRating,
+          outcome: g.outcome,
+          resultLabel: g.resultLabel,
+          pgn: g.pgn,
+          candidateCount: 0,
+          brilliants: [],
+          analyzedAt: Date.now(),
+          userAccuracy: g.userAccuracy,
+          opponentAccuracy: g.opponentAccuracy,
+          userResultReason: g.userResultReason,
+          opponentResultReason: g.opponentResultReason,
+          eco: g.eco,
+          openingName: g.openingName,
+          openingUrl: g.openingUrl,
+          moveCount: g.moveCount,
+          terminationPhase: g.terminationPhase,
+        }));
+
+        setUsername(gamesResult.username);
+        setLookupProfile(fetchedProfile);
+        setLookupGames(convertedRecords);
+        setRoute('details');
+        setHashRoute('details');
+
+        const cachedAccuracies = await loadCachedAccuraciesForUser(gamesResult.username).catch(
+          () => []
+        );
+        if (cachedAccuracies.length > 0) {
+          const latest = cachedAccuracies[0];
+          const latestVariant = latest.engineVariant ?? DEFAULT_ENGINE_VARIANT;
+          const matching = cachedAccuracies.filter(
+            (a) =>
+              a.depth === latest.depth &&
+              (a.engineVariant ?? DEFAULT_ENGINE_VARIANT) === latestVariant
+          );
+          setAccuracySummary(
+            buildPlayerAccuracySummary(
+              gamesResult.username,
+              latest.depth,
+              matching,
+              matching.length,
+              0,
+              latestVariant
+            )
+          );
+        }
+      } catch (err) {
+        setLookupError(mapErrorToFriendlyMessage(err));
+      } finally {
+        setLookupLoading(false);
+        setLookupStatus(null);
+      }
+    },
+    []
+  );
+
+  const activeDetailsProfile = lookupProfile ?? summary?.profile ?? null;
+  const activeDetailsUsername = lookupProfile?.username ?? summary?.username ?? '';
+  const activeBrilliants = useMemo(() => {
+    if (lookupProfile && (!summary || summary.username !== lookupProfile.username)) {
+      return [];
+    }
+    return summary?.brilliants ?? [];
+  }, [lookupProfile, summary]);
+
   const availableGames = useMemo<AnalyzedGameRecord[]>(() => {
+    if (lookupProfile && lookupGames.length > 0) {
+      return lookupGames;
+    }
     if (summary?.gameRecords && summary.gameRecords.length > 0) {
       return summary.gameRecords;
     }
     return hydratedRecords;
-  }, [summary, hydratedRecords]);
+  }, [lookupProfile, lookupGames, summary, hydratedRecords]);
 
   const playerDetails = useMemo(() => {
-    if (!summary) return null;
+    if (!activeDetailsProfile || !activeDetailsUsername) return null;
     return buildPlayerDetails({
-      username: summary.username,
-      profile: summary.profile,
-      stats: playerStats ?? summary.playerStats ?? null,
+      username: activeDetailsUsername,
+      profile: activeDetailsProfile,
+      stats: playerStats ?? summary?.playerStats ?? null,
       games: availableGames,
-      brilliants: summary.brilliants,
+      brilliants: activeBrilliants,
     });
-  }, [summary, playerStats, availableGames]);
+  }, [activeDetailsProfile, activeDetailsUsername, playerStats, summary, availableGames, activeBrilliants]);
 
   const handleRunAccuracyScan = useCallback(
     async (gameLimit: number, depth: number, selectedVariant: StockfishVariant) => {
-      if (!summary || availableGames.length === 0) return;
+      if (!activeDetailsUsername || availableGames.length === 0) return;
 
       handleEngineVariantChange(selectedVariant);
       accuracyRunnerRef.current?.cancel();
@@ -497,7 +624,7 @@ export function App() {
 
       try {
         const result = await runner.run({
-          username: summary.username,
+          username: activeDetailsUsername,
           games: targetGames,
           depth,
           engineVariant: selectedVariant,
@@ -514,7 +641,7 @@ export function App() {
         setAccuracyError(mapErrorToFriendlyMessage(err));
       }
     },
-    [summary, availableGames, handleEngineVariantChange]
+    [activeDetailsUsername, availableGames, handleEngineVariantChange]
   );
 
   const handleCancelAccuracyScan = useCallback(() => {
@@ -523,66 +650,89 @@ export function App() {
     setAccuracyProgress((prev) => (prev ? { ...prev, status: 'cancelled' } : null));
   }, []);
 
-  const showReportTabs = (route === 'results' || route === 'details') && Boolean(summary);
+  const showMainTabs = route !== 'analyze';
+  const activeUsernameBadge = activeDetailsUsername || summary?.username || '';
 
   return (
-    <div className="flex min-h-screen flex-col">
+    <div className="flex min-h-screen flex-col overflow-x-clip">
       {/* Top Navbar */}
-      <header className="border-b border-slate-800/80 bg-slate-950/75 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3.5">
+      <header className="border-b border-slate-800/80 bg-slate-950/85 backdrop-blur">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3">
           <button
             type="button"
             onClick={handleNewSearch}
-            className="flex items-center gap-2.5 text-left"
+            className="flex shrink-0 items-center gap-2.5 text-left"
           >
             <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-400 font-mono text-sm font-extrabold text-slate-950 shadow-sm shadow-teal-500/30">
               !!
             </span>
-            <span className="font-display text-lg font-bold tracking-tight text-slate-100">
+            <span className="font-display text-base font-bold tracking-tight text-slate-100 sm:text-lg">
               Brilliant Counter
             </span>
           </button>
 
-          {route !== 'home' && summary && (
+          {activeUsernameBadge && (
             <button
               type="button"
               onClick={() => {
-                setRoute('results');
-                setHashRoute('results');
+                setRoute('details');
+                setHashRoute('details');
               }}
-              className="text-xs font-semibold text-slate-400 transition hover:text-teal-300"
+              className="min-w-0 truncate rounded-full border border-slate-800 bg-slate-900/90 px-3 py-1 font-mono text-xs font-semibold text-teal-300 transition hover:border-teal-500/50"
+              title={`View ${activeUsernameBadge} details`}
             >
-              Last Results ({summary.username})
+              @{activeUsernameBadge}
             </button>
           )}
         </div>
       </header>
 
-      {/* Segmented Report Tabs */}
-      {showReportTabs && summary && (
+      {/* Always-visible Sticky Tabs (mobile + desktop) */}
+      {showMainTabs && (
         <nav
-          aria-label="Report sections"
-          className="border-b border-slate-800/80 bg-slate-950/45 backdrop-blur"
+          aria-label="App navigation tabs"
+          className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur"
         >
-          <div className="mx-auto flex max-w-6xl items-center gap-2 px-4 py-2.5">
+          <div className="mx-auto grid max-w-6xl grid-cols-3 gap-1.5 px-3 py-2 sm:flex sm:items-center sm:gap-2 sm:px-4 sm:py-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                setRoute('home');
+                setHashRoute('home');
+              }}
+              className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2 py-2 text-xs font-semibold transition sm:px-4 sm:text-sm ${
+                route === 'home'
+                  ? 'bg-teal-500/15 text-teal-200 ring-1 ring-teal-400/50'
+                  : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
+              }`}
+              aria-current={route === 'home' ? 'page' : undefined}
+            >
+              <Search className="h-4 w-4 shrink-0 text-teal-300" />
+              <span className="sm:hidden">Scan</span>
+              <span className="hidden sm:inline">Analyze</span>
+            </button>
+
             <button
               type="button"
               onClick={() => {
                 setRoute('results');
                 setHashRoute('results');
               }}
-              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+              className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2 py-2 text-xs font-semibold transition sm:px-4 sm:text-sm ${
                 route === 'results'
                   ? 'bg-teal-500/15 text-teal-200 ring-1 ring-teal-400/50'
                   : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
               }`}
               aria-current={route === 'results' ? 'page' : undefined}
             >
-              <Sparkles className="h-4 w-4 text-teal-300" />
-              <span>Brilliant Moves</span>
-              <span className="rounded-md bg-slate-950/80 px-1.5 py-0.5 font-mono text-xs text-teal-300">
-                {summary.brilliants.length}
-              </span>
+              <Sparkles className="h-4 w-4 shrink-0 text-teal-300" />
+              <span className="sm:hidden">Brilliants</span>
+              <span className="hidden sm:inline">Brilliant Moves</span>
+              {summary && (
+                <span className="rounded-md bg-slate-950/80 px-1.5 py-0.5 font-mono text-[10px] text-teal-300 sm:text-xs">
+                  {summary.brilliants.length}
+                </span>
+              )}
             </button>
 
             <button
@@ -590,23 +740,24 @@ export function App() {
               onClick={() => {
                 setRoute('details');
                 setHashRoute('details');
-                if (!accuracyRunnerRef.current) {
+                if (summary && !lookupProfile && !accuracyRunnerRef.current) {
                   void hydrateDetailsData(summary);
                 }
               }}
-              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+              className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2 py-2 text-xs font-semibold transition sm:px-4 sm:text-sm ${
                 route === 'details'
                   ? 'bg-teal-500/15 text-teal-200 ring-1 ring-teal-400/50'
                   : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
               }`}
               aria-current={route === 'details' ? 'page' : undefined}
             >
-              <UserRound className="h-4 w-4 text-teal-300" />
-              <span>Player Details</span>
+              <UserRound className="h-4 w-4 shrink-0 text-teal-300" />
+              <span className="sm:hidden">Details</span>
+              <span className="hidden sm:inline">Player Details</span>
               {accuracySummary?.overall.accuracy !== null &&
                 accuracySummary?.overall.accuracy !== undefined && (
-                  <span className="rounded-md bg-slate-950/80 px-1.5 py-0.5 font-mono text-xs text-teal-300">
-                    {accuracySummary.overall.accuracy.toFixed(1)}%
+                  <span className="hidden rounded-md bg-slate-950/80 px-1.5 py-0.5 font-mono text-xs text-teal-300 sm:inline">
+                    {accuracySummary.overall.accuracy.toFixed(0)}%
                   </span>
                 )}
             </button>
@@ -650,12 +801,51 @@ export function App() {
         <ResultsPage summary={summary} onNewSearch={handleNewSearch} />
       )}
 
-      {route === 'details' && summary && playerDetails && (
+      {route === 'results' && !summary && (
+        <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col items-center justify-center px-4 py-16 text-center">
+          <div className="w-full rounded-3xl border border-slate-800 bg-slate-900/75 p-8 shadow-xl">
+            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-teal-500/15 text-teal-300">
+              <Sparkles className="h-7 w-7" />
+            </div>
+            <h1 className="font-display text-2xl font-bold text-slate-100">
+              No Brilliant Scan Yet
+            </h1>
+            <p className="mx-auto mt-2 max-w-md text-sm text-slate-400">
+              Run a brilliant-move scan on any Chess.com player to populate this gallery, or switch
+              to the Player Details tab for instant ratings and openings.
+            </p>
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setRoute('home');
+                  setHashRoute('home');
+                }}
+                className="rounded-xl bg-teal-400 px-5 py-2.5 text-sm font-bold text-slate-950 transition hover:bg-teal-300"
+              >
+                Go to Scan
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRoute('details');
+                  setHashRoute('details');
+                }}
+                className="rounded-xl border border-slate-700 bg-slate-800 px-5 py-2.5 text-sm font-semibold text-slate-200 transition hover:bg-slate-700"
+              >
+                Open Player Details
+              </button>
+            </div>
+          </div>
+        </main>
+      )}
+
+      {route === 'details' && playerDetails && (
         <PlayerDetailsPage
           details={playerDetails}
           statsLoading={statsLoading}
           statsError={statsError}
-          onRefreshStats={() => void refreshPlayerStatsForUser(summary.username)}
+          onRefreshStats={() => void refreshPlayerStatsForUser(activeDetailsUsername)}
           engineVariant={engineVariant}
           onEngineVariantChange={handleEngineVariantChange}
           accuracySummary={accuracySummary}
@@ -668,17 +858,18 @@ export function App() {
         />
       )}
 
-      {(route === 'results' || route === 'details') && !summary && (
-        <HomePage
+      {route === 'details' && !playerDetails && (
+        <PlayerLookupCard
           initialUsername={username}
-          initialLimit={limit}
           initialTimeControl={timeControl}
-          initialEngineVariant={engineVariant}
-          onEngineVariantChange={handleEngineVariantChange}
-          errorMessage={errorMessage}
-          hasSavedResults={false}
-          onViewSavedResults={() => {}}
-          onStartAnalysis={handleStartAnalysis}
+          loading={lookupLoading}
+          statusText={lookupStatus}
+          errorMessage={lookupError}
+          onLookup={(p) => void handleQuickLookupDetails(p)}
+          onGoToScan={() => {
+            setRoute('home');
+            setHashRoute('home');
+          }}
         />
       )}
 

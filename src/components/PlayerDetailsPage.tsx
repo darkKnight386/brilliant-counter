@@ -582,9 +582,9 @@ export const PlayerDetailsPage: React.FC<PlayerDetailsPageProps> = ({
           </div>
 
           {/* Scan Controls */}
-          <div className="flex flex-wrap items-center gap-2.5 rounded-2xl border border-slate-800 bg-slate-950/75 p-3">
+          <div className="flex w-full max-w-full flex-wrap items-center gap-2 rounded-2xl border border-slate-800 bg-slate-950/75 p-2.5 sm:p-3 lg:w-auto">
             {/* Sample size pills */}
-            <div className="flex items-center gap-1 rounded-xl bg-slate-900 p-1" role="group" aria-label="Sample game count">
+            <div className="flex max-w-full flex-wrap items-center gap-1 rounded-xl bg-slate-900 p-1" role="group" aria-label="Sample game count">
               {sampleOptions.map((opt) => (
                 <button
                   key={opt.value}
@@ -606,7 +606,7 @@ export const PlayerDetailsPage: React.FC<PlayerDetailsPageProps> = ({
             </div>
 
             {/* Depth selector */}
-            <div className="flex items-center gap-1 rounded-xl bg-slate-900 p-1" role="group" aria-label="Analysis depth">
+            <div className="flex max-w-full flex-wrap items-center gap-1 rounded-xl bg-slate-900 p-1" role="group" aria-label="Analysis depth">
               {DEPTH_OPTIONS.map((opt) => (
                 <button
                   key={opt.depth}
@@ -625,7 +625,7 @@ export const PlayerDetailsPage: React.FC<PlayerDetailsPageProps> = ({
             </div>
 
             {/* Engine variant selector */}
-            <div className="flex items-center gap-1 rounded-xl bg-slate-900 p-1" role="group" aria-label="Stockfish engine">
+            <div className="flex max-w-full flex-wrap items-center gap-1 rounded-xl bg-slate-900 p-1" role="group" aria-label="Stockfish engine">
               {ENGINE_OPTIONS.map((variant) => {
                 const meta = STOCKFISH_VARIANTS[variant];
                 const active = selectedVariant === variant;

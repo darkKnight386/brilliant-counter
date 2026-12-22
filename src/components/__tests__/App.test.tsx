@@ -5,6 +5,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { HomePage } from '../HomePage';
 import { ResultsPage } from '../ResultsPage';
 import { Footer } from '../Footer';
+import { App } from '../../App';
 import { formatAcceptedLine } from '../../utils/formatters';
 import type { AnalysisSummary } from '../../engine/analysisRunner';
 
@@ -151,5 +152,26 @@ describe('UI pages and components', () => {
     expect(formatAcceptedLine(['Rxe5', 'Rc1+', 'Re1', 'Rxe1#'], 27, 'b')).toBe(
       '28. Rxe5 Rc1+ 29. Re1 Rxe1#'
     );
+  });
+
+  it('always shows navigation tabs and opens Player Details lookup or empty Brilliants tab without a prior scan', () => {
+    window.location.hash = '#/';
+    render(<App />);
+
+    const nav = screen.getByRole('navigation', { name: /App navigation tabs/i });
+    expect(nav).toBeInTheDocument();
+
+    // Switch to Player Details tab directly on fresh session
+    fireEvent.click(screen.getByRole('button', { name: /Player Details|Details/i }));
+    expect(screen.getByRole('button', { name: /Load Details/i })).toBeInTheDocument();
+    expect(screen.getByLabelText(/Chess\.com Username/i)).toBeInTheDocument();
+
+    // Switch to Brilliant Moves tab
+    fireEvent.click(screen.getByRole('button', { name: /Brilliant Moves|Brilliants/i }));
+    expect(screen.getByText(/No Brilliant Scan Yet/i)).toBeInTheDocument();
+
+    // Back to Scan via CTA
+    fireEvent.click(screen.getByRole('button', { name: /Go to Scan/i }));
+    expect(screen.getByRole('button', { name: /^Analyze$/i })).toBeInTheDocument();
   });
 });
