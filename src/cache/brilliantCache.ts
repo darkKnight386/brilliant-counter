@@ -1,5 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import { BRILLIANT_CONFIG } from '../config/brilliantConfig';
+import { BRILLIANT_CONFIG, type StockfishVariant } from '../config/brilliantConfig';
 import { ACCURACY_VERSION } from '../engine/accuracyFormula';
 import type { AnalysisSummary } from '../engine/analysisRunner';
 import type {
@@ -21,6 +21,7 @@ export interface SavedJobSession {
   profile: PlayerProfile;
   limit: GameCountOption;
   timeControl: TimeControlFilter;
+  engineVariant?: StockfishVariant;
   games: FetchedGame[];
   status: 'running' | 'paused';
   startedAt: number;

@@ -7,3 +7,5 @@ Thumbs.db
 coverage/
 .env
 .env.*
+public/stockfish/stockfish-19-single.js
+public/stockfish/stockfish-19-single.wasm

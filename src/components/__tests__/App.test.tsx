@@ -100,7 +100,22 @@ describe('UI pages and components', () => {
     fireEvent.change(input, { target: { value: 'hikaru' } });
     fireEvent.click(screen.getByRole('button', { name: /Analyze/i }));
 
-    expect(submitted).toEqual({ username: 'hikaru', limit: 50, timeControl: 'all' });
+    expect(submitted).toEqual({
+      username: 'hikaru',
+      limit: 50,
+      timeControl: 'all',
+      engineVariant: 'lite',
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Stockfish 19 Normal/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Analyze/i }));
+    expect(submitted).toEqual({
+      username: 'hikaru',
+      limit: 50,
+      timeControl: 'all',
+      engineVariant: 'full',
+    });
+
     expect(
       screen.getByText(/Not affiliated with Chess\.com\. Counts are estimates/i)
     ).toBeInTheDocument();

@@ -1,5 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Pause, Play, Square, Sparkles } from 'lucide-react';
+import {
+  DEFAULT_ENGINE_VARIANT,
+  STOCKFISH_VARIANTS,
+  type StockfishVariant,
+} from '../config/brilliantConfig';
 import type { AnalysisProgressSnapshot } from '../engine/analysisRunner';
 import type { BrilliantMove, PlayerProfile } from '../types/chess';
 import {
@@ -12,6 +17,7 @@ import {
 interface ProgressPageProps {
   username: string;
   profile: PlayerProfile | null;
+  engineVariant?: StockfishVariant;
   phase: 'fetching' | 'analyzing';
   fetchStatusText: string;
   progress: AnalysisProgressSnapshot;
@@ -24,6 +30,7 @@ interface ProgressPageProps {
 export const ProgressPage: React.FC<ProgressPageProps> = ({
   username,
   profile,
+  engineVariant = DEFAULT_ENGINE_VARIANT,
   phase,
   fetchStatusText,
   progress,
@@ -46,6 +53,7 @@ export const ProgressPage: React.FC<ProgressPageProps> = ({
       : 0;
   const isPaused = progress.status === 'paused';
   const initials = (profile?.username ?? username).slice(0, 2).toUpperCase();
+  const variantMeta = STOCKFISH_VARIANTS[engineVariant];
 
   return (
     <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center px-4 py-10">
@@ -81,9 +89,9 @@ export const ProgressPage: React.FC<ProgressPageProps> = ({
                   ? fetchStatusText
                   : isPaused
                   ? 'Analysis paused — safe to leave or close tab'
-                  : `Running Stockfish 19 across ${progress.workerCount} worker${
-                      progress.workerCount === 1 ? '' : 's'
-                    }`}
+                  : `Running Stockfish 19 ${variantMeta.label} (${variantMeta.sizeLabel}) across ${
+                      progress.workerCount
+                    } worker${progress.workerCount === 1 ? '' : 's'}`}
               </p>
             </div>
           </div>

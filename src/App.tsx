@@ -24,6 +24,10 @@ import { PlayerDetailsPage } from './components/PlayerDetailsPage';
 import { ProgressPage } from './components/ProgressPage';
 import { ResultsPage } from './components/ResultsPage';
 import {
+  DEFAULT_ENGINE_VARIANT,
+  type StockfishVariant,
+} from './config/brilliantConfig';
+import {
   AnalysisRunner,
   type AnalysisProgressSnapshot,
   type AnalysisSummary,
@@ -45,6 +49,25 @@ import type {
   TimeControlFilter,
 } from './types/chess';
 import { getStockfishPoolSize } from './workers/stockfishPool';
+
+const ENGINE_VARIANT_STORAGE_KEY = 'brilliant-counter-engine-variant';
+
+function loadSavedEngineVariant(): StockfishVariant {
+  try {
+    const val = window.localStorage.getItem(ENGINE_VARIANT_STORAGE_KEY);
+    return val === 'full' ? 'full' : DEFAULT_ENGINE_VARIANT;
+  } catch {
+    return DEFAULT_ENGINE_VARIANT;
+  }
+}
+
+function saveEngineVariant(variant: StockfishVariant): void {
+  try {
+    window.localStorage.setItem(ENGINE_VARIANT_STORAGE_KEY, variant);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 type RouteView = 'home' | 'analyze' | 'results' | 'details';
 
@@ -81,7 +104,7 @@ function mapErrorToFriendlyMessage(err: unknown): string {
     return err.message;
   }
   if (err instanceof EngineLoadError) {
-    return 'Stockfish engine failed to load in your browser. Please reload the page or check that WebAssembly is enabled.';
+    return err.message || 'Stockfish engine failed to load in your browser. Please reload the page or try Stockfish Lite.';
   }
   if (err instanceof Error) {
     return err.message;
@@ -94,7 +117,15 @@ export function App() {
   const [username, setUsername] = useState('');
   const [limit, setLimit] = useState<GameCountOption>(50);
   const [timeControl, setTimeControl] = useState<TimeControlFilter>('all');
+  const [engineVariant, setEngineVariant] = useState<StockfishVariant>(() =>
+    loadSavedEngineVariant()
+  );
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const handleEngineVariantChange = useCallback((variant: StockfishVariant) => {
+    setEngineVariant(variant);
+    saveEngineVariant(variant);
+  }, []);
 
   const [phase, setPhase] = useState<'fetching' | 'analyzing'>('fetching');
   const [fetchStatusText, setFetchStatusText] = useState('Connecting to Chess.com...');
@@ -168,15 +199,22 @@ export function App() {
 
       const cachedAccuracies = await loadCachedAccuraciesForUser(normalized).catch(() => []);
       if (cachedAccuracies.length > 0) {
-        const latestDepth = cachedAccuracies[0].depth;
-        const sameDepth = cachedAccuracies.filter((a) => a.depth === latestDepth);
+        const latest = cachedAccuracies[0];
+        const latestDepth = latest.depth;
+        const latestVariant = latest.engineVariant ?? DEFAULT_ENGINE_VARIANT;
+        const matching = cachedAccuracies.filter(
+          (a) =>
+            a.depth === latestDepth &&
+            (a.engineVariant ?? DEFAULT_ENGINE_VARIANT) === latestVariant
+        );
         setAccuracySummary(
           buildPlayerAccuracySummary(
             normalized,
             latestDepth,
-            sameDepth,
-            sameDepth.length,
-            0
+            matching,
+            matching.length,
+            0,
+            latestVariant
           )
         );
       } else {
@@ -198,7 +236,8 @@ export function App() {
       setAccuracyProgress(null);
       setAccuracyError(null);
 
-      const runner = new AnalysisRunner();
+      const jobVariant = session.engineVariant ?? DEFAULT_ENGINE_VARIANT;
+      const runner = new AnalysisRunner({ engineVariant: jobVariant });
       runnerRef.current = runner;
 
       setPhase('analyzing');
@@ -206,9 +245,11 @@ export function App() {
       setUsername(session.username);
       setLimit(session.limit);
       setTimeControl(session.timeControl);
+      setEngineVariant(jobVariant);
       setLiveBrilliants([]);
       setProgress({
         ...INITIAL_PROGRESS,
+        workerCount: getStockfishPoolSize(jobVariant),
         status: startPaused ? 'paused' : 'running',
         totalGames: session.games.length,
         elapsedMs: session.elapsedMsBeforePause,
@@ -221,6 +262,7 @@ export function App() {
           username: session.username,
           profile: session.profile,
           playerStats: initialStats ?? null,
+          engineVariant: jobVariant,
           limit: session.limit,
           timeControl: session.timeControl,
           games: session.games,
@@ -301,6 +343,7 @@ export function App() {
     username: string;
     limit: GameCountOption;
     timeControl: TimeControlFilter;
+    engineVariant: StockfishVariant;
   }) => {
     setErrorMessage(null);
     accuracyRunnerRef.current?.cancel();
@@ -323,11 +366,16 @@ export function App() {
     setUsername(normalized);
     setLimit(params.limit);
     setTimeControl(params.timeControl);
+    handleEngineVariantChange(params.engineVariant);
     setProfile(null);
     setLiveBrilliants([]);
     setPhase('fetching');
     setFetchStatusText(`Looking up "${normalized}" on Chess.com...`);
-    setProgress({ ...INITIAL_PROGRESS, status: 'running' });
+    setProgress({
+      ...INITIAL_PROGRESS,
+      workerCount: getStockfishPoolSize(params.engineVariant),
+      status: 'running',
+    });
     setRoute('analyze');
     setHashRoute('analyze');
 
@@ -368,6 +416,7 @@ export function App() {
           profile: playerProfile,
           limit: params.limit,
           timeControl: params.timeControl,
+          engineVariant: params.engineVariant,
           games: gamesResult.games,
           status: 'running',
           startedAt: Date.now(),
@@ -433,11 +482,12 @@ export function App() {
   }, [summary, playerStats, availableGames]);
 
   const handleRunAccuracyScan = useCallback(
-    async (gameLimit: number, depth: number) => {
+    async (gameLimit: number, depth: number, selectedVariant: StockfishVariant) => {
       if (!summary || availableGames.length === 0) return;
 
+      handleEngineVariantChange(selectedVariant);
       accuracyRunnerRef.current?.cancel();
-      const runner = new PhaseAccuracyRunner({ depth });
+      const runner = new PhaseAccuracyRunner({ depth, engineVariant: selectedVariant });
       accuracyRunnerRef.current = runner;
       setAccuracyError(null);
 
@@ -450,6 +500,7 @@ export function App() {
           username: summary.username,
           games: targetGames,
           depth,
+          engineVariant: selectedVariant,
           onProgress: (p) => setAccuracyProgress(p),
           onPartialSummary: (partial) => setAccuracySummary(partial),
         });
@@ -463,7 +514,7 @@ export function App() {
         setAccuracyError(mapErrorToFriendlyMessage(err));
       }
     },
-    [summary, availableGames]
+    [summary, availableGames, handleEngineVariantChange]
   );
 
   const handleCancelAccuracyScan = useCallback(() => {
@@ -568,6 +619,8 @@ export function App() {
           initialUsername={username}
           initialLimit={limit}
           initialTimeControl={timeControl}
+          initialEngineVariant={engineVariant}
+          onEngineVariantChange={handleEngineVariantChange}
           errorMessage={errorMessage}
           hasSavedResults={savedResultsAvailable && Boolean(summary)}
           onViewSavedResults={() => {
@@ -582,6 +635,7 @@ export function App() {
         <ProgressPage
           username={username}
           profile={profile}
+          engineVariant={engineVariant}
           phase={phase}
           fetchStatusText={fetchStatusText}
           progress={progress}
@@ -602,6 +656,8 @@ export function App() {
           statsLoading={statsLoading}
           statsError={statsError}
           onRefreshStats={() => void refreshPlayerStatsForUser(summary.username)}
+          engineVariant={engineVariant}
+          onEngineVariantChange={handleEngineVariantChange}
           accuracySummary={accuracySummary}
           accuracyProgress={accuracyProgress}
           accuracyError={accuracyError}
@@ -617,6 +673,8 @@ export function App() {
           initialUsername={username}
           initialLimit={limit}
           initialTimeControl={timeControl}
+          initialEngineVariant={engineVariant}
+          onEngineVariantChange={handleEngineVariantChange}
           errorMessage={errorMessage}
           hasSavedResults={false}
           onViewSavedResults={() => {}}

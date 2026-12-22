@@ -1,11 +1,18 @@
 import React, { useState } from 'react';
 import { AlertCircle, Cpu, Database, Search, Sparkles, Zap } from 'lucide-react';
+import {
+  DEFAULT_ENGINE_VARIANT,
+  STOCKFISH_VARIANTS,
+  type StockfishVariant,
+} from '../config/brilliantConfig';
 import type { GameCountOption, TimeControlFilter } from '../types/chess';
 
 interface HomePageProps {
   initialUsername: string;
   initialLimit: GameCountOption;
   initialTimeControl: TimeControlFilter;
+  initialEngineVariant?: StockfishVariant;
+  onEngineVariantChange?: (variant: StockfishVariant) => void;
   errorMessage: string | null;
   hasSavedResults: boolean;
   onViewSavedResults: () => void;
@@ -13,6 +20,7 @@ interface HomePageProps {
     username: string;
     limit: GameCountOption;
     timeControl: TimeControlFilter;
+    engineVariant: StockfishVariant;
   }) => void;
 }
 
@@ -30,10 +38,14 @@ const TIME_CONTROL_OPTIONS: Array<{ value: TimeControlFilter; label: string }> =
   { value: 'daily', label: 'Daily' },
 ];
 
+const ENGINE_OPTIONS: StockfishVariant[] = ['lite', 'full'];
+
 export const HomePage: React.FC<HomePageProps> = ({
   initialUsername,
   initialLimit,
   initialTimeControl,
+  initialEngineVariant = DEFAULT_ENGINE_VARIANT,
+  onEngineVariantChange,
   errorMessage,
   hasSavedResults,
   onViewSavedResults,
@@ -42,10 +54,16 @@ export const HomePage: React.FC<HomePageProps> = ({
   const [username, setUsername] = useState(initialUsername);
   const [limit, setLimit] = useState<GameCountOption>(initialLimit);
   const [timeControl, setTimeControl] = useState<TimeControlFilter>(initialTimeControl);
+  const [engineVariant, setEngineVariant] = useState<StockfishVariant>(initialEngineVariant);
+
+  const handleEngineChange = (variant: StockfishVariant) => {
+    setEngineVariant(variant);
+    onEngineVariantChange?.(variant);
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onStartAnalysis({ username, limit, timeControl });
+    onStartAnalysis({ username, limit, timeControl, engineVariant });
   };
 
   return (
@@ -168,6 +186,51 @@ export const HomePage: React.FC<HomePageProps> = ({
                     }`}
                   >
                     {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="md:col-span-2">
+            <span className="mb-2.5 block text-xs font-semibold uppercase tracking-wider text-slate-400">
+              Stockfish Engine
+            </span>
+            <div
+              className="grid grid-cols-1 gap-2 sm:grid-cols-2"
+              role="group"
+              aria-label="Stockfish engine"
+            >
+              {ENGINE_OPTIONS.map((variant) => {
+                const meta = STOCKFISH_VARIANTS[variant];
+                const active = engineVariant === variant;
+                return (
+                  <button
+                    key={variant}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => handleEngineChange(variant)}
+                    className={`flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-left transition ${
+                      active
+                        ? 'border-teal-400/70 bg-teal-500/15 text-teal-200 shadow-sm shadow-teal-500/15'
+                        : 'border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700 hover:bg-slate-800/60'
+                    }`}
+                  >
+                    <div>
+                      <div className="text-sm font-bold">
+                        Stockfish 19 {meta.label}
+                      </div>
+                      <div className="text-[11px] text-slate-400">{meta.description}</div>
+                    </div>
+                    <span
+                      className={`rounded-lg px-2 py-0.5 font-mono text-[11px] font-bold ${
+                        active
+                          ? 'bg-teal-400/20 text-teal-200'
+                          : 'bg-slate-900 text-slate-400'
+                      }`}
+                    >
+                      {meta.sizeLabel}
+                    </span>
                   </button>
                 );
               })}

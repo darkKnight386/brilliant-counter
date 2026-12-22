@@ -76,3 +76,49 @@ export const BRILLIANT_CONFIG = {
 } as const;
 
 export type PieceLetter = keyof typeof BRILLIANT_CONFIG.PIECE_VALUES;
+
+export type StockfishVariant = 'lite' | 'full';
+
+export interface StockfishVariantMeta {
+  id: StockfishVariant;
+  label: string;
+  sizeLabel: string;
+  description: string;
+  scriptFile: string;
+  wasmFile: string;
+  maxWorkers: number;
+}
+
+export const STOCKFISH_VARIANTS: Record<StockfishVariant, StockfishVariantMeta> = {
+  lite: {
+    id: 'lite',
+    label: 'Lite',
+    sizeLabel: '~1.8 MB',
+    description: 'Fast load · Recommended',
+    scriptFile: 'stockfish-19-lite-single.js',
+    wasmFile: 'stockfish-19-lite-single.wasm',
+    maxWorkers: BRILLIANT_CONFIG.MAX_ENGINE_WORKERS,
+  },
+  full: {
+    id: 'full',
+    label: 'Normal',
+    sizeLabel: '~95 MB',
+    description: 'Stronger full NNUE engine',
+    scriptFile: 'stockfish-19-single.js',
+    wasmFile: 'stockfish-19-single.wasm',
+    maxWorkers: 2,
+  },
+};
+
+export const DEFAULT_ENGINE_VARIANT: StockfishVariant = 'lite';
+
+/**
+ * Keeps Lite cache keys backward-compatible while isolating Normal/Full engine
+ * results so switching variants never mixes evaluations.
+ */
+export function formatVariantVersion(
+  baseVersion: string,
+  variant: StockfishVariant = DEFAULT_ENGINE_VARIANT
+): string {
+  return variant === 'full' ? `${baseVersion}-full` : baseVersion;
+}

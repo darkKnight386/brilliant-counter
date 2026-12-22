@@ -1,23 +1,33 @@
-import { BRILLIANT_CONFIG } from '../config/brilliantConfig';
+import {
+  DEFAULT_ENGINE_VARIANT,
+  STOCKFISH_VARIANTS,
+  type StockfishVariant,
+} from '../config/brilliantConfig';
 import {
   createLineBasedUciEngine,
   EngineLoadError,
   type UciEngineAdapter,
 } from '../engine/uciEngine';
 
-export function getStockfishPoolSize(): number {
+export function getStockfishPoolSize(
+  variant: StockfishVariant = DEFAULT_ENGINE_VARIANT
+): number {
   const concurrency =
     typeof navigator !== 'undefined' && typeof navigator.hardwareConcurrency === 'number'
       ? navigator.hardwareConcurrency
       : 2;
-  return Math.min(BRILLIANT_CONFIG.MAX_ENGINE_WORKERS, Math.max(1, concurrency - 1));
+  const maxWorkers = STOCKFISH_VARIANTS[variant].maxWorkers;
+  return Math.min(maxWorkers, Math.max(1, concurrency - 1));
 }
 
-export function getStockfishWorkerUrls(): { scriptUrl: string; wasmUrl: string } {
+export function getStockfishWorkerUrls(
+  variant: StockfishVariant = DEFAULT_ENGINE_VARIANT
+): { scriptUrl: string; wasmUrl: string } {
+  const meta = STOCKFISH_VARIANTS[variant];
   const base = import.meta.env.BASE_URL || '/';
   const normalizedBase = base.endsWith('/') ? base : `${base}/`;
-  const scriptPath = `${normalizedBase}stockfish/stockfish-19-lite-single.js`;
-  const wasmPath = `${normalizedBase}stockfish/stockfish-19-lite-single.wasm`;
+  const scriptPath = `${normalizedBase}stockfish/${meta.scriptFile}`;
+  const wasmPath = `${normalizedBase}stockfish/${meta.wasmFile}`;
   const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
   return {
     scriptUrl: new URL(scriptPath, origin).href,
@@ -25,8 +35,9 @@ export function getStockfishWorkerUrls(): { scriptUrl: string; wasmUrl: string }
   };
 }
 
-function createBrowserStockfishWorker(): UciEngineAdapter {
-  const { scriptUrl, wasmUrl } = getStockfishWorkerUrls();
+function createBrowserStockfishWorker(variant: StockfishVariant): UciEngineAdapter {
+  const meta = STOCKFISH_VARIANTS[variant];
+  const { scriptUrl, wasmUrl } = getStockfishWorkerUrls(variant);
   const workerUrl = `${scriptUrl}#${encodeURIComponent(wasmUrl)}`;
   let worker: Worker;
 
@@ -34,7 +45,9 @@ function createBrowserStockfishWorker(): UciEngineAdapter {
     worker = new Worker(workerUrl);
   } catch (err) {
     throw new EngineLoadError(
-      err instanceof Error ? `Failed to start Stockfish worker: ${err.message}` : 'Failed to start Stockfish worker.'
+      err instanceof Error
+        ? `Failed to start Stockfish ${meta.label} worker: ${err.message}`
+        : `Failed to start Stockfish ${meta.label} worker.`
     );
   }
 
@@ -66,7 +79,7 @@ function createBrowserStockfishWorker(): UciEngineAdapter {
 
   worker.onerror = (event) => {
     hasFailed = true;
-    const msg = event.message || 'Stockfish Web Worker encountered an error';
+    const msg = event.message || `Stockfish ${meta.label} Web Worker encountered an error`;
     console.error('Stockfish worker error:', msg);
     onErrorCb?.(msg);
   };
@@ -76,21 +89,32 @@ function createBrowserStockfishWorker(): UciEngineAdapter {
 
 export class StockfishPool {
   private readonly size: number;
+  private readonly engineVariant: StockfishVariant;
   private idle: UciEngineAdapter[] = [];
   private allWorkers: UciEngineAdapter[] = [];
   private waiters: Array<(engine: UciEngineAdapter) => void> = [];
   private disposed = false;
 
-  constructor(size = getStockfishPoolSize()) {
-    this.size = Math.max(1, size);
+  constructor(
+    size?: number,
+    variant: StockfishVariant = DEFAULT_ENGINE_VARIANT
+  ) {
+    this.engineVariant = variant;
+    const resolvedSize = size ?? getStockfishPoolSize(variant);
+    this.size = Math.max(1, resolvedSize);
+  }
+
+  get variant(): StockfishVariant {
+    return this.engineVariant;
   }
 
   async init(): Promise<void> {
     if (this.allWorkers.length > 0) return;
+    const meta = STOCKFISH_VARIANTS[this.engineVariant];
 
     try {
       for (let i = 0; i < this.size; i++) {
-        const engine = createBrowserStockfishWorker();
+        const engine = createBrowserStockfishWorker(this.engineVariant);
         this.allWorkers.push(engine);
         this.idle.push(engine);
       }
@@ -105,7 +129,7 @@ export class StockfishPool {
       this.dispose();
       if (err instanceof EngineLoadError) throw err;
       throw new EngineLoadError(
-        'Failed to load Stockfish WASM engine. Check that /stockfish/stockfish-19-lite-single.wasm is accessible.'
+        `Failed to load Stockfish ${meta.label} (${meta.sizeLabel}). Check that /stockfish/${meta.wasmFile} is accessible.`
       );
     }
   }

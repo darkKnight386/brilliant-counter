@@ -1,4 +1,4 @@
-import type { PieceLetter } from '../config/brilliantConfig';
+import type { PieceLetter, StockfishVariant } from '../config/brilliantConfig';
 
 export type TimeControlFilter = 'all' | 'bullet' | 'blitz' | 'rapid' | 'daily';
 export type TimeClass = Exclude<TimeControlFilter, 'all'>;
@@ -212,6 +212,7 @@ export interface GamePhaseAccuracy {
   gameUrl: string;
   username: string;
   accuracyVersion: string;
+  engineVariant?: StockfishVariant;
   depth: number;
   endTime: number;
   timeClass: TimeClass;
@@ -240,6 +241,7 @@ export interface TimeControlAccuracyStat {
 
 export interface PlayerAccuracySummary {
   username: string;
+  engineVariant?: StockfishVariant;
   depth: number;
   gamesAnalyzed: number;
   cachedGames: number;

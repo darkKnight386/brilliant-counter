@@ -4,6 +4,11 @@ import {
   getCachedGameAccuraciesBatch,
   putCachedGameAccuracy,
 } from '../cache/brilliantCache';
+import {
+  DEFAULT_ENGINE_VARIANT,
+  formatVariantVersion,
+  type StockfishVariant,
+} from '../config/brilliantConfig';
 import { getStockfishPoolSize, StockfishPool } from '../workers/stockfishPool';
 import {
   ACCURACY_VERSION,
@@ -45,6 +50,7 @@ export interface PhaseAccuracyProgress {
 
 export interface PhaseAccuracyRunnerDeps {
   depth?: number;
+  engineVariant?: StockfishVariant;
   concurrency?: number;
   accuracyVersion?: string;
   evaluateGame?: (
@@ -59,6 +65,7 @@ export interface RunPhaseAccuracyParams {
   username: string;
   games: AnalyzedGameRecord[];
   depth?: number;
+  engineVariant?: StockfishVariant;
   onProgress?: (progress: PhaseAccuracyProgress) => void;
   onPartialSummary?: (summary: PlayerAccuracySummary) => void;
 }
@@ -137,7 +144,8 @@ export function buildPlayerAccuracySummary(
   depth: number,
   records: GamePhaseAccuracy[],
   cachedGames: number,
-  elapsedMs: number
+  elapsedMs: number,
+  engineVariant: StockfishVariant = DEFAULT_ENGINE_VARIANT
 ): PlayerAccuracySummary {
   const overall = aggregateWeightedPhase(records.map((r) => r.overall));
   const opening = aggregateWeightedPhase(records.map((r) => r.opening));
@@ -185,6 +193,7 @@ export function buildPlayerAccuracySummary(
 
   return {
     username,
+    engineVariant,
     depth,
     gamesAnalyzed: records.length,
     cachedGames,
@@ -229,7 +238,8 @@ export async function evaluateGamePhaseAccuracyWithEngine(
   engine: UciEngineAdapter,
   accuracyVersion: string = ACCURACY_VERSION,
   signal?: AbortSignal,
-  onMoveDone?: () => void
+  onMoveDone?: () => void,
+  engineVariant: StockfishVariant = DEFAULT_ENGINE_VARIANT
 ): Promise<GamePhaseAccuracy> {
   throwIfAborted(signal);
 
@@ -330,6 +340,7 @@ export async function evaluateGamePhaseAccuracyWithEngine(
     gameUrl: game.gameUrl,
     username: normalizedUser,
     accuracyVersion,
+    engineVariant,
     depth,
     endTime: game.endTime,
     timeClass: game.timeClass,
@@ -352,8 +363,9 @@ export async function evaluateGamePhaseAccuracyWithEngine(
 
 export class PhaseAccuracyRunner {
   private readonly defaultDepth: number;
-  private readonly concurrency: number;
-  private readonly accuracyVersion: string;
+  private readonly defaultVariant: StockfishVariant;
+  private readonly explicitConcurrency?: number;
+  private readonly baseAccuracyVersion: string;
   private readonly customEvaluateGame?: PhaseAccuracyRunnerDeps['evaluateGame'];
 
   private stockfishPool: StockfishPool | null = null;
@@ -362,14 +374,16 @@ export class PhaseAccuracyRunner {
 
   constructor(deps: PhaseAccuracyRunnerDeps = {}) {
     this.defaultDepth = deps.depth ?? 10;
-    this.concurrency = Math.max(1, deps.concurrency ?? getStockfishPoolSize());
-    this.accuracyVersion = deps.accuracyVersion ?? ACCURACY_VERSION;
+    this.defaultVariant = deps.engineVariant ?? DEFAULT_ENGINE_VARIANT;
+    this.explicitConcurrency = deps.concurrency;
+    this.baseAccuracyVersion = deps.accuracyVersion ?? ACCURACY_VERSION;
     this.customEvaluateGame = deps.evaluateGame;
   }
 
-  private getPool(): StockfishPool {
-    if (!this.stockfishPool) {
-      this.stockfishPool = new StockfishPool(this.concurrency);
+  private getPool(variant: StockfishVariant, concurrency: number): StockfishPool {
+    if (!this.stockfishPool || this.stockfishPool.variant !== variant) {
+      this.stockfishPool?.dispose();
+      this.stockfishPool = new StockfishPool(concurrency, variant);
     }
     return this.stockfishPool;
   }
@@ -389,6 +403,12 @@ export class PhaseAccuracyRunner {
 
   async run(params: RunPhaseAccuracyParams): Promise<PlayerAccuracySummary> {
     const depth = params.depth ?? this.defaultDepth;
+    const engineVariant = params.engineVariant ?? this.defaultVariant;
+    const accuracyVersion = formatVariantVersion(this.baseAccuracyVersion, engineVariant);
+    const concurrency = Math.max(
+      1,
+      this.explicitConcurrency ?? getStockfishPoolSize(engineVariant)
+    );
     const normalizedUser = params.username.trim().toLowerCase();
     const startedAt = Date.now();
 
@@ -400,7 +420,7 @@ export class PhaseAccuracyRunner {
       params.games.map((g) => g.gameUrl),
       normalizedUser,
       depth,
-      this.accuracyVersion
+      accuracyVersion
     );
 
     const completedRecords = new Map<string, GamePhaseAccuracy>();
@@ -454,7 +474,8 @@ export class PhaseAccuracyRunner {
           depth,
           Array.from(completedRecords.values()),
           cachedHits,
-          Date.now() - startedAt
+          Date.now() - startedAt,
+          engineVariant
         )
       );
     };
@@ -472,21 +493,22 @@ export class PhaseAccuracyRunner {
         sig?: AbortSignal,
         onMoveDone?: () => void
       ) =>
-        this.getPool().runTask(
+        this.getPool(engineVariant, concurrency).runTask(
           (engine) =>
             evaluateGamePhaseAccuracyWithEngine(
               game,
               targetDepth,
               engine,
-              this.accuracyVersion,
+              accuracyVersion,
               sig,
-              onMoveDone
+              onMoveDone,
+              engineVariant
             ),
           sig
         ));
 
     const queue = [...pendingGames];
-    const workerCount = Math.max(1, Math.min(this.concurrency, Math.max(1, queue.length)));
+    const workerCount = Math.max(1, Math.min(concurrency, Math.max(1, queue.length)));
 
     const runWorkerLoop = async () => {
       while (queue.length > 0) {
@@ -531,7 +553,8 @@ export class PhaseAccuracyRunner {
         depth,
         Array.from(completedRecords.values()),
         cachedHits,
-        finalElapsedMs
+        finalElapsedMs,
+        engineVariant
       );
     } catch (err) {
       if (

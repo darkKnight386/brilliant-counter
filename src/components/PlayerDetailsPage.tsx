@@ -28,6 +28,11 @@ import {
   Users,
   Zap,
 } from 'lucide-react';
+import {
+  DEFAULT_ENGINE_VARIANT,
+  STOCKFISH_VARIANTS,
+  type StockfishVariant,
+} from '../config/brilliantConfig';
 import type { PhaseAccuracyProgress } from '../engine/phaseAccuracyRunner';
 import type {
   GamePhase,
@@ -56,11 +61,13 @@ export interface PlayerDetailsPageProps {
   statsLoading?: boolean;
   statsError?: string | null;
   onRefreshStats?: () => void;
+  engineVariant?: StockfishVariant;
+  onEngineVariantChange?: (variant: StockfishVariant) => void;
   accuracySummary: PlayerAccuracySummary | null;
   accuracyProgress: PhaseAccuracyProgress | null;
   accuracyError?: string | null;
   totalAvailableGames: number;
-  onRunAccuracyScan: (gameLimit: number, depth: number) => void;
+  onRunAccuracyScan: (gameLimit: number, depth: number, engineVariant: StockfishVariant) => void;
   onCancelAccuracyScan: () => void;
   onNewSearch: () => void;
 }
@@ -68,6 +75,8 @@ export interface PlayerDetailsPageProps {
 type OpeningFilter = 'all' | 'white' | 'black';
 
 const MODE_ORDER: TimeClass[] = ['rapid', 'blitz', 'bullet', 'daily'];
+
+const ENGINE_OPTIONS: StockfishVariant[] = ['lite', 'full'];
 
 const DEPTH_OPTIONS = [
   { depth: 8, label: 'Fast', badge: 'D8' },
@@ -190,6 +199,8 @@ export const PlayerDetailsPage: React.FC<PlayerDetailsPageProps> = ({
   statsLoading = false,
   statsError = null,
   onRefreshStats,
+  engineVariant = DEFAULT_ENGINE_VARIANT,
+  onEngineVariantChange,
   accuracySummary,
   accuracyProgress,
   accuracyError = null,
@@ -209,8 +220,14 @@ export const PlayerDetailsPage: React.FC<PlayerDetailsPageProps> = ({
     return 10;
   });
   const [selectedDepth, setSelectedDepth] = useState<number>(10);
+  const [selectedVariant, setSelectedVariant] = useState<StockfishVariant>(engineVariant);
   const [openingFilter, setOpeningFilter] = useState<OpeningFilter>('all');
   const [showGameBreakdown, setShowGameBreakdown] = useState<boolean>(true);
+
+  const handleSelectVariant = (variant: StockfishVariant) => {
+    setSelectedVariant(variant);
+    onEngineVariantChange?.(variant);
+  };
 
   const effectiveLimit = useMemo(() => {
     if (sampleOptions.length === 0) return 0;
@@ -607,6 +624,32 @@ export const PlayerDetailsPage: React.FC<PlayerDetailsPageProps> = ({
               ))}
             </div>
 
+            {/* Engine variant selector */}
+            <div className="flex items-center gap-1 rounded-xl bg-slate-900 p-1" role="group" aria-label="Stockfish engine">
+              {ENGINE_OPTIONS.map((variant) => {
+                const meta = STOCKFISH_VARIANTS[variant];
+                const active = selectedVariant === variant;
+                return (
+                  <button
+                    key={variant}
+                    type="button"
+                    disabled={isScanning}
+                    aria-pressed={active}
+                    onClick={() => handleSelectVariant(variant)}
+                    title={meta.description}
+                    className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition disabled:opacity-50 ${
+                      active
+                        ? 'bg-teal-500/20 text-teal-200 ring-1 ring-teal-400/50'
+                        : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                    }`}
+                  >
+                    {meta.label}{' '}
+                    <span className="font-mono text-[10px] opacity-75">{meta.sizeLabel}</span>
+                  </button>
+                );
+              })}
+            </div>
+
             {/* Run / Cancel Buttons */}
             {isScanning ? (
               <button
@@ -621,7 +664,7 @@ export const PlayerDetailsPage: React.FC<PlayerDetailsPageProps> = ({
               <button
                 type="button"
                 disabled={effectiveLimit <= 0}
-                onClick={() => onRunAccuracyScan(effectiveLimit, selectedDepth)}
+                onClick={() => onRunAccuracyScan(effectiveLimit, selectedDepth, selectedVariant)}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-teal-400 px-4 py-2 text-xs font-bold text-slate-950 shadow-lg shadow-teal-500/20 transition hover:bg-teal-300 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Play className="h-3.5 w-3.5 fill-current" />
@@ -786,7 +829,10 @@ export const PlayerDetailsPage: React.FC<PlayerDetailsPageProps> = ({
                   strokeWidth={9}
                   value={accuracySummary.overall.accuracy}
                   label="Overall Stockfish"
-                  subtitle={`Depth ${accuracySummary.depth}`}
+                  subtitle={`${
+                    STOCKFISH_VARIANTS[accuracySummary.engineVariant ?? DEFAULT_ENGINE_VARIANT]
+                      .label
+                  } · Depth ${accuracySummary.depth}`}
                 />
                 <div className="space-y-1.5">
                   <h3 className="font-display text-lg font-bold text-slate-100">
@@ -794,7 +840,11 @@ export const PlayerDetailsPage: React.FC<PlayerDetailsPageProps> = ({
                   </h3>
                   <p className="text-xs text-slate-400">
                     {accuracySummary.gamesAnalyzed} games analyzed ({accuracySummary.cachedGames} cached) in{' '}
-                    {formatDurationMs(accuracySummary.elapsedMs)}
+                    {formatDurationMs(accuracySummary.elapsedMs)} · Stockfish 19{' '}
+                    {
+                      STOCKFISH_VARIANTS[accuracySummary.engineVariant ?? DEFAULT_ENGINE_VARIANT]
+                        .label
+                    }
                   </p>
                   <div className="flex flex-wrap gap-2 pt-1 font-mono text-xs">
                     <span className="rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-slate-300">

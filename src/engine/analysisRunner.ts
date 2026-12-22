@@ -1,4 +1,10 @@
-import { BRILLIANT_CONFIG, type PieceLetter } from '../config/brilliantConfig';
+import {
+  BRILLIANT_CONFIG,
+  DEFAULT_ENGINE_VARIANT,
+  formatVariantVersion,
+  type PieceLetter,
+  type StockfishVariant,
+} from '../config/brilliantConfig';
 import {
   buildGameCacheKey,
   clearActiveJob,
@@ -54,6 +60,7 @@ export interface AnalysisSummary {
   username: string;
   profile: PlayerProfile;
   playerStats?: PlayerStats | null;
+  engineVariant?: StockfishVariant;
   limit: GameCountOption;
   timeControl: TimeControlFilter;
   totalGames: number;
@@ -72,6 +79,7 @@ export interface AnalysisSummary {
 
 export interface AnalysisRunnerDeps {
   algorithmVersion?: string;
+  engineVariant?: StockfishVariant;
   concurrency?: number;
   step1Analyze?: (pgn: string, userColor: UserColor) => Promise<SacrificeCandidate[]>;
   step2Evaluate?: (
@@ -86,6 +94,7 @@ export interface RunAnalysisParams {
   username: string;
   profile: PlayerProfile;
   playerStats?: PlayerStats | null;
+  engineVariant?: StockfishVariant;
   limit: GameCountOption;
   timeControl: TimeControlFilter;
   games: FetchedGame[];
@@ -104,7 +113,10 @@ export function formatMonthKey(endTimeSeconds: number): string {
 }
 
 export function buildSummary(
-  params: Pick<RunAnalysisParams, 'username' | 'profile' | 'playerStats' | 'limit' | 'timeControl'>,
+  params: Pick<
+    RunAnalysisParams,
+    'username' | 'profile' | 'playerStats' | 'engineVariant' | 'limit' | 'timeControl'
+  >,
   records: AnalyzedGameRecord[],
   cachedGames: number,
   elapsedMs: number
@@ -170,6 +182,7 @@ export function buildSummary(
     username: params.username,
     profile: params.profile,
     playerStats: params.playerStats ?? null,
+    engineVariant: params.engineVariant ?? DEFAULT_ENGINE_VARIANT,
     limit: params.limit,
     timeControl: params.timeControl,
     totalGames,
@@ -189,6 +202,7 @@ export function buildSummary(
 
 export class AnalysisRunner {
   private readonly algorithmVersion: string;
+  private readonly engineVariant: StockfishVariant;
   private readonly concurrency: number;
   private readonly customStep1?: AnalysisRunnerDeps['step1Analyze'];
   private readonly customStep2?: AnalysisRunnerDeps['step2Evaluate'];
@@ -205,8 +219,10 @@ export class AnalysisRunner {
   private activeSegmentStart = 0;
 
   constructor(deps: AnalysisRunnerDeps = {}) {
-    this.algorithmVersion = deps.algorithmVersion ?? BRILLIANT_CONFIG.ALGORITHM_VERSION;
-    this.concurrency = deps.concurrency ?? getStockfishPoolSize();
+    this.engineVariant = deps.engineVariant ?? DEFAULT_ENGINE_VARIANT;
+    const baseVersion = deps.algorithmVersion ?? BRILLIANT_CONFIG.ALGORITHM_VERSION;
+    this.algorithmVersion = formatVariantVersion(baseVersion, this.engineVariant);
+    this.concurrency = deps.concurrency ?? getStockfishPoolSize(this.engineVariant);
     this.customStep1 = deps.step1Analyze;
     this.customStep2 = deps.step2Evaluate;
     this.customDispose = deps.disposeWorkers;
@@ -232,7 +248,7 @@ export class AnalysisRunner {
   ) => Promise<EngineCandidateOutcome> {
     if (this.customStep2) return this.customStep2;
     if (!this.stockfishPool) {
-      this.stockfishPool = new StockfishPool(this.concurrency);
+      this.stockfishPool = new StockfishPool(this.concurrency, this.engineVariant);
     }
     const pool = this.stockfishPool;
     return (candidate, userRating, signal) =>
@@ -330,6 +346,7 @@ export class AnalysisRunner {
       profile: params.profile,
       limit: params.limit,
       timeControl: params.timeControl,
+      engineVariant: this.engineVariant,
       games: params.games,
       status: params.startPaused ? 'paused' : 'running',
       startedAt,
@@ -567,7 +584,12 @@ export class AnalysisRunner {
         .map((g) => completedRecords.get(g.url))
         .filter((r): r is AnalyzedGameRecord => Boolean(r));
 
-      return buildSummary(params, orderedRecords, cachedHits, finalElapsed);
+      return buildSummary(
+        { ...params, engineVariant: this.engineVariant },
+        orderedRecords,
+        cachedHits,
+        finalElapsed
+      );
     } catch (err) {
       if ((this.status as RunnerStatus) === 'cancelled') {
         this.disposeInternalWorkers();

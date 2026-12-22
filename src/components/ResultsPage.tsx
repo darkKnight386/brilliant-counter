@@ -6,6 +6,7 @@ import {
   Sparkles,
   Trophy,
 } from 'lucide-react';
+import { STOCKFISH_VARIANTS } from '../config/brilliantConfig';
 import type { AnalysisSummary } from '../engine/analysisRunner';
 import type { BrilliantMove } from '../types/chess';
 import {
@@ -97,6 +98,9 @@ export const ResultsPage: React.FC<ResultsPageProps> = ({ summary, onNewSearch }
                   {summary.totalGames} {summary.timeControl === 'all' ? '' : `${summary.timeControl} `}
                   games analyzed ({summary.cachedGames} from cache) in{' '}
                   {formatDurationMs(summary.elapsedMs)}
+                  {summary.engineVariant
+                    ? ` · Stockfish 19 ${STOCKFISH_VARIANTS[summary.engineVariant].label}`
+                    : ''}
                 </p>
               </div>
             </div>

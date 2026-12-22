@@ -450,7 +450,7 @@ describe('PlayerDetailsPage', () => {
     expect(within(openingsCard).queryByText('Ruy Lopez: Berlin Defense')).not.toBeInTheDocument();
   });
 
-  it('triggers onRunAccuracyScan with selected sample size and depth', () => {
+  it('triggers onRunAccuracyScan with selected sample size, depth, and engine variant', () => {
     const onRunAccuracyScan = vi.fn();
     render(
       <PlayerDetailsPage
@@ -468,7 +468,12 @@ describe('PlayerDetailsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /Deep/i }));
     fireEvent.click(screen.getByRole('button', { name: /Analyze Accuracy/i }));
 
-    expect(onRunAccuracyScan).toHaveBeenCalledWith(20, 12);
+    expect(onRunAccuracyScan).toHaveBeenCalledWith(20, 12, 'lite');
+
+    fireEvent.click(screen.getByRole('button', { name: /Normal/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Analyze Accuracy/i }));
+
+    expect(onRunAccuracyScan).toHaveBeenLastCalledWith(20, 12, 'full');
   });
 
   it('renders active scan progress and triggers onCancelAccuracyScan', () => {
