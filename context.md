@@ -316,3 +316,35 @@ Tests each piece in `candidate.offeredPieces` in order; passes as soon as **at l
 - **Retry-After parsing**: `chessCom.ts` handles numeric-seconds `Retry-After` headers; HTTP-date values fall back to exponential backoff.
 - **Test coverage gaps**: No direct tests for `App.tsx`, `ProgressPage.tsx`, `ChartsSection.tsx` standalone, `shareCard.ts`, `sacrificeRunner.ts`, `sacrificeWorker.ts`, `stockfishPool.ts`, or standalone `uciEngine.ts` unit tests (`createLineBasedUciEngine` is covered indirectly via real Stockfish tests).
 - **CI vs script**: `eval-labeled-examples.mjs` is not run separately in CI, because `labeledExamples.test.ts` already runs all 13 examples during `npm test`.
+
+---
+
+## 12. Player Details Tab & Phase Accuracy Engine
+
+Added as a separate `#/details` tab alongside `#/results` (`Brilliant Moves`), sharing a segmented report tab bar in `src/App.tsx`:
+
+- **Extended Chess.com API (`src/api/chessCom.ts`)**:
+  - `fetchPlayerProfile()` now also parses `countryCode`, `followers`, `joined`, `lastOnline`, `status`, `league`, `isStreamer`, and `verified`.
+  - `fetchPlayerStats()` calls `/pub/player/{username}/stats` for Rapid, Blitz, Bullet, Daily ratings/peaks/W-L-D records, Puzzles best/lowest, and Puzzle Rush best.
+  - `convertRawGame()` extracts `userAccuracy`, `opponentAccuracy` (`raw.accuracies`), `userResultReason`, `opponentResultReason`, `eco`, `openingName`, `openingUrl`, and `moveCount`.
+- **Game Phase & Stats Modules**:
+  - `src/engine/gamePhase.ts`: `detectPositionPhase()`, monotonic `analyzePgnPhases()` (`opening` → `middlegame` → `endgame`), and `extractPgnOpeningMeta()`.
+  - `src/engine/accuracyFormula.ts`: Lichess win-percent accuracy (`103.1668 * exp(-0.04354 * deltaWP) - 3.1669`), `classifyMoveQuality()` (`best | excellent | good | inaccuracy | mistake | blunder`), `computeCpLoss()` (capped at 1000 cp), and phase/quality aggregators (`ACCURACY_VERSION = '1.0.0'`).
+  - `src/engine/playerStatsAnalyzer.ts`: `buildPlayerDetails()` computes W/L/D overall, by color, by time control, by phase reached/decided, terminations, top openings (overall/White/Black), rating trend, Chess.com official accuracy trend, day-of-week activity, streaks, best win, and deduplicated-game brilliant-move insights.
+- **On-Demand Stockfish Phase Accuracy (`src/engine/phaseAccuracyRunner.ts`)**:
+  - Evaluates each user move in the selected sample (`5 | 10 | 20 | All up to 50`) at depth `8 | 10 | 12` using `StockfishPool` (with fast-path skip when the user plays the engine's top move), streaming `onProgress` / `onPartialSummary` and supporting `cancel()`.
+- **IndexedDB `v3` (`src/cache/brilliantCache.ts`)**:
+  - Preserves existing `analyzedGames` (`ALGORITHM_VERSION = '3.1.0'`), `activeJobs`, and `summaries` stores.
+  - Adds `playerStats` (keyed by `username`) and `gameAccuracies` (keyed by `${accuracyVersion}::d${depth}::${username}::${gameUrl}`, index `by-user-depth`).
+  - Adds `loadCachedGamesForUser()` and `loadCachedAccuraciesForUser()` to hydrate returning visits and legacy cached summaries.
+- **UI (`src/components/PlayerDetailsPage.tsx`, `src/components/PlayerDetailsCharts.tsx`)**:
+  - Pure SVG `AccuracyRing`, `TrendLineChart` / `RatingLineChart`, `WldStackedBar`, and `MoveQualityBar`.
+  - Sections: Player Identity & Ratings Hero, Accuracy & Game Phases (interactive Stockfish scanner + Opening/Middlegame/Endgame rings + move quality + per-game table + Chess.com official accuracy), Performance & Results (W/L/D, White/Black, time controls, rating trend, terminations), and Openings/Streaks/Patterns (top openings with `All | As White | As Black`, best win, streaks, game length, brilliant insights, 7-day activity).
+- **Tests**:
+  - `src/engine/__tests__/gamePhase.test.ts` (22 tests)
+  - `src/engine/__tests__/playerStatsAnalyzer.test.ts` (5 tests)
+  - `src/engine/__tests__/phaseAccuracyRunner.test.ts` (10 tests)
+  - `src/components/__tests__/PlayerDetailsPage.test.tsx` (5 tests)
+  - Extended `src/api/__tests__/chessCom.test.ts` (15 total tests)
+  - Full suite: **11 test files, 104 tests passing**, strict `tsc --noEmit` clean, `vite build` clean.
+

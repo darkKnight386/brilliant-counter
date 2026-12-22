@@ -5,6 +5,8 @@ import type {
   GameCountOption,
   GameOutcome,
   PlayerProfile,
+  PlayerStats,
+  RatingModeStats,
   TimeClass,
   TimeControlFilter,
   UserColor,
@@ -26,6 +28,10 @@ export interface ChessComGameRaw {
   rated?: boolean;
   time_class?: string;
   rules?: string;
+  accuracies?: {
+    white?: number;
+    black?: number;
+  };
   white: ChessComPlayerSideRaw;
   black: ChessComPlayerSideRaw;
 }
@@ -206,6 +212,12 @@ async function fetchJsonWithRetry<T>(
   );
 }
 
+function extractCountryCode(countryUrl?: string): string | undefined {
+  if (!countryUrl) return undefined;
+  const match = countryUrl.match(/\/country\/([A-Za-z]{2})$/);
+  return match ? match[1].toUpperCase() : undefined;
+}
+
 export async function fetchPlayerProfile(
   username: string,
   options: FetchOptions = {}
@@ -218,6 +230,13 @@ export async function fetchPlayerProfile(
     title?: string;
     name?: string;
     country?: string;
+    followers?: number;
+    joined?: number;
+    last_online?: number;
+    status?: string;
+    league?: string;
+    is_streamer?: boolean;
+    verified?: boolean;
   }>(`${CHESS_COM_API_BASE}/player/${encodeURIComponent(normalized)}`, options, 'profile');
 
   return {
@@ -227,6 +246,71 @@ export async function fetchPlayerProfile(
     title: data.title,
     name: data.name,
     country: data.country,
+    countryCode: extractCountryCode(data.country),
+    followers: typeof data.followers === 'number' ? data.followers : undefined,
+    joined: typeof data.joined === 'number' ? data.joined : undefined,
+    lastOnline: typeof data.last_online === 'number' ? data.last_online : undefined,
+    status: data.status,
+    league: data.league,
+    isStreamer: typeof data.is_streamer === 'boolean' ? data.is_streamer : undefined,
+    verified: typeof data.verified === 'boolean' ? data.verified : undefined,
+  };
+}
+
+interface ChessComModeStatsRaw {
+  last?: { rating?: number; date?: number };
+  best?: { rating?: number; date?: number; game?: string };
+  record?: { win?: number; loss?: number; draw?: number };
+}
+
+function parseModeStats(raw?: ChessComModeStatsRaw): RatingModeStats | undefined {
+  if (!raw) return undefined;
+  const current = typeof raw.last?.rating === 'number' ? raw.last.rating : null;
+  const best = typeof raw.best?.rating === 'number' ? raw.best.rating : null;
+  const wins = typeof raw.record?.win === 'number' ? raw.record.win : 0;
+  const losses = typeof raw.record?.loss === 'number' ? raw.record.loss : 0;
+  const draws = typeof raw.record?.draw === 'number' ? raw.record.draw : 0;
+  if (current === null && best === null && wins === 0 && losses === 0 && draws === 0) {
+    return undefined;
+  }
+  return {
+    current,
+    currentDate: typeof raw.last?.date === 'number' ? raw.last.date : null,
+    best,
+    bestDate: typeof raw.best?.date === 'number' ? raw.best.date : null,
+    bestGameUrl: raw.best?.game,
+    wins,
+    losses,
+    draws,
+  };
+}
+
+export async function fetchPlayerStats(
+  username: string,
+  options: FetchOptions = {}
+): Promise<PlayerStats> {
+  const normalized = normalizeUsername(username);
+  const data = await fetchJsonWithRetry<{
+    chess_rapid?: ChessComModeStatsRaw;
+    chess_blitz?: ChessComModeStatsRaw;
+    chess_bullet?: ChessComModeStatsRaw;
+    chess_daily?: ChessComModeStatsRaw;
+    tactics?: { highest?: { rating?: number }; lowest?: { rating?: number } };
+    puzzle_rush?: { best?: { score?: number } };
+  }>(`${CHESS_COM_API_BASE}/player/${encodeURIComponent(normalized)}/stats`, options, 'profile');
+
+  return {
+    rapid: parseModeStats(data.chess_rapid),
+    blitz: parseModeStats(data.chess_blitz),
+    bullet: parseModeStats(data.chess_bullet),
+    daily: parseModeStats(data.chess_daily),
+    puzzlesBest:
+      typeof data.tactics?.highest?.rating === 'number' ? data.tactics.highest.rating : null,
+    puzzlesLowest:
+      typeof data.tactics?.lowest?.rating === 'number' ? data.tactics.lowest.rating : null,
+    puzzleRushBest:
+      typeof data.puzzle_rush?.best?.score === 'number' ? data.puzzle_rush.best.score : null,
+    fetchedAt: Date.now(),
   };
 }
 
@@ -275,6 +359,43 @@ function normalizeTimeClass(rawTimeClass?: string): TimeClass | null {
   }
 }
 
+function parseHeaderValue(pgn: string, headerName: string): string | undefined {
+  const re = new RegExp(`^\\[${headerName}\\s+"([^"]*)"\\]`, 'm');
+  const match = pgn.match(re);
+  return match?.[1]?.trim() || undefined;
+}
+
+function formatOpeningFromUrl(url?: string): string | undefined {
+  if (!url) return undefined;
+  const slug = url.split('/openings/')[1]?.split('?')[0];
+  if (!slug) return undefined;
+  return decodeURIComponent(slug)
+    .replace(/-/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function countPgnFullMoves(pgn: string): number {
+  let body = pgn
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\{[^}]*\}/g, ' ')
+    .replace(/\$\d+/g, ' ');
+  while (/\([^()]*\)/.test(body)) {
+    body = body.replace(/\([^()]*\)/g, ' ');
+  }
+  const tokens = body.trim().split(/\s+/).filter(Boolean);
+  let plies = 0;
+  for (const token of tokens) {
+    if (/^\d+\.+$/.test(token)) continue;
+    if (token === '1-0' || token === '0-1' || token === '1/2-1/2' || token === '*') continue;
+    const stripped = token.replace(/^\d+\.+/, '');
+    if (stripped && /^[KQRBNa-hO]/.test(stripped)) {
+      plies++;
+    }
+  }
+  return Math.ceil(plies / 2);
+}
+
 function convertRawGame(raw: ChessComGameRaw, normalizedUsername: string): FetchedGame | null {
   if (raw.rules !== 'chess') return null;
   if (!raw.pgn || !pgnHasMoves(raw.pgn)) return null;
@@ -308,6 +429,13 @@ function convertRawGame(raw: ChessComGameRaw, normalizedUsername: string): Fetch
     raw.black?.result
   );
 
+  const userAccRaw = userColor === 'w' ? raw.accuracies?.white : raw.accuracies?.black;
+  const oppAccRaw = userColor === 'w' ? raw.accuracies?.black : raw.accuracies?.white;
+  const eco = parseHeaderValue(raw.pgn, 'ECO');
+  const openingUrl = parseHeaderValue(raw.pgn, 'ECOUrl');
+  const openingName =
+    parseHeaderValue(raw.pgn, 'Opening') ?? formatOpeningFromUrl(openingUrl);
+
   return {
     url: raw.url,
     pgn: raw.pgn,
@@ -321,6 +449,14 @@ function convertRawGame(raw: ChessComGameRaw, normalizedUsername: string): Fetch
     opponentRating: typeof oppSide?.rating === 'number' ? oppSide.rating : null,
     outcome,
     resultLabel,
+    userAccuracy: typeof userAccRaw === 'number' ? userAccRaw : null,
+    opponentAccuracy: typeof oppAccRaw === 'number' ? oppAccRaw : null,
+    userResultReason: userSide.result?.toLowerCase(),
+    opponentResultReason: oppSide?.result?.toLowerCase(),
+    eco,
+    openingName,
+    openingUrl,
+    moveCount: countPgnFullMoves(raw.pgn),
   };
 }
 

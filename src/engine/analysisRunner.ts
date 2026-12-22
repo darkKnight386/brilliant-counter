@@ -16,6 +16,7 @@ import type {
   FetchedGame,
   GameCountOption,
   PlayerProfile,
+  PlayerStats,
   SacrificeCandidate,
   TimeClass,
   TimeControlFilter,
@@ -52,6 +53,7 @@ export interface TimeControlStat {
 export interface AnalysisSummary {
   username: string;
   profile: PlayerProfile;
+  playerStats?: PlayerStats | null;
   limit: GameCountOption;
   timeControl: TimeControlFilter;
   totalGames: number;
@@ -65,6 +67,7 @@ export interface AnalysisSummary {
   byMonth: MonthStat[];
   byTimeControl: TimeControlStat[];
   elapsedMs: number;
+  gameRecords?: AnalyzedGameRecord[];
 }
 
 export interface AnalysisRunnerDeps {
@@ -82,6 +85,7 @@ export interface AnalysisRunnerDeps {
 export interface RunAnalysisParams {
   username: string;
   profile: PlayerProfile;
+  playerStats?: PlayerStats | null;
   limit: GameCountOption;
   timeControl: TimeControlFilter;
   games: FetchedGame[];
@@ -100,7 +104,7 @@ export function formatMonthKey(endTimeSeconds: number): string {
 }
 
 export function buildSummary(
-  params: Pick<RunAnalysisParams, 'username' | 'profile' | 'limit' | 'timeControl'>,
+  params: Pick<RunAnalysisParams, 'username' | 'profile' | 'playerStats' | 'limit' | 'timeControl'>,
   records: AnalyzedGameRecord[],
   cachedGames: number,
   elapsedMs: number
@@ -165,6 +169,7 @@ export function buildSummary(
   return {
     username: params.username,
     profile: params.profile,
+    playerStats: params.playerStats ?? null,
     limit: params.limit,
     timeControl: params.timeControl,
     totalGames,
@@ -178,6 +183,7 @@ export function buildSummary(
     byMonth,
     byTimeControl,
     elapsedMs,
+    gameRecords: records,
   };
 }
 
@@ -349,7 +355,19 @@ export class AnalysisRunner {
     for (const g of params.games) {
       const cached = cachedMap.get(g.url);
       if (cached) {
-        completedRecords.set(g.url, cached);
+        const merged: AnalyzedGameRecord = {
+          ...cached,
+          userAccuracy: cached.userAccuracy ?? g.userAccuracy,
+          opponentAccuracy: cached.opponentAccuracy ?? g.opponentAccuracy,
+          userResultReason: cached.userResultReason ?? g.userResultReason,
+          opponentResultReason: cached.opponentResultReason ?? g.opponentResultReason,
+          eco: cached.eco ?? g.eco,
+          openingName: cached.openingName ?? g.openingName,
+          openingUrl: cached.openingUrl ?? g.openingUrl,
+          moveCount: cached.moveCount ?? g.moveCount,
+          terminationPhase: cached.terminationPhase ?? g.terminationPhase,
+        };
+        completedRecords.set(g.url, merged);
         candidatesChecked += cached.candidateCount;
         for (const b of cached.brilliants) {
           brilliantCount++;
@@ -480,6 +498,15 @@ export class AnalysisRunner {
         candidateCount: candidates.length,
         brilliants: gameBrilliants,
         analyzedAt: Date.now(),
+        userAccuracy: game.userAccuracy,
+        opponentAccuracy: game.opponentAccuracy,
+        userResultReason: game.userResultReason,
+        opponentResultReason: game.opponentResultReason,
+        eco: game.eco,
+        openingName: game.openingName,
+        openingUrl: game.openingUrl,
+        moveCount: game.moveCount,
+        terminationPhase: game.terminationPhase,
       };
 
       await putCachedGame(record);

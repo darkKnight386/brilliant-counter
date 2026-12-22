@@ -1,16 +1,19 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import { BRILLIANT_CONFIG } from '../config/brilliantConfig';
+import { ACCURACY_VERSION } from '../engine/accuracyFormula';
 import type { AnalysisSummary } from '../engine/analysisRunner';
 import type {
   AnalyzedGameRecord,
   FetchedGame,
   GameCountOption,
+  GamePhaseAccuracy,
   PlayerProfile,
+  PlayerStats,
   TimeControlFilter,
 } from '../types/chess';
 
 const DB_NAME = 'brilliant-counter-db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 export interface SavedJobSession {
   jobId: 'active-scan';
@@ -31,6 +34,12 @@ export interface StoredSummaryEntry {
   savedAt: number;
 }
 
+export interface StoredPlayerStatsEntry {
+  username: string;
+  stats: PlayerStats;
+  savedAt: number;
+}
+
 interface BrilliantCounterDbSchema extends DBSchema {
   analyzedGames: {
     key: string;
@@ -46,6 +55,17 @@ interface BrilliantCounterDbSchema extends DBSchema {
   summaries: {
     key: string;
     value: StoredSummaryEntry;
+  };
+  playerStats: {
+    key: string;
+    value: StoredPlayerStatsEntry;
+  };
+  gameAccuracies: {
+    key: string;
+    value: GamePhaseAccuracy;
+    indexes: {
+      'by-user-depth': [string, number];
+    };
   };
 }
 
@@ -65,6 +85,13 @@ function getDb(): Promise<IDBPDatabase<BrilliantCounterDbSchema>> {
         if (!db.objectStoreNames.contains('summaries')) {
           db.createObjectStore('summaries', { keyPath: 'id' });
         }
+        if (!db.objectStoreNames.contains('playerStats')) {
+          db.createObjectStore('playerStats', { keyPath: 'username' });
+        }
+        if (!db.objectStoreNames.contains('gameAccuracies')) {
+          const store = db.createObjectStore('gameAccuracies', { keyPath: 'cacheKey' });
+          store.createIndex('by-user-depth', ['username', 'depth']);
+        }
       },
     });
   }
@@ -77,6 +104,15 @@ export function buildGameCacheKey(
   algorithmVersion: string = BRILLIANT_CONFIG.ALGORITHM_VERSION
 ): string {
   return `${algorithmVersion}::${username.trim().toLowerCase()}::${gameUrl}`;
+}
+
+export function buildAccuracyCacheKey(
+  gameUrl: string,
+  username: string,
+  depth: number,
+  accuracyVersion: string = ACCURACY_VERSION
+): string {
+  return `${accuracyVersion}::d${depth}::${username.trim().toLowerCase()}::${gameUrl}`;
 }
 
 export async function getCachedGame(
@@ -149,6 +185,99 @@ export async function loadLastSummary(): Promise<AnalysisSummary | null> {
   const db = await getDb();
   const entry = await db.get('summaries', 'latest');
   return entry?.summary ?? null;
+}
+
+export async function savePlayerStats(username: string, stats: PlayerStats): Promise<void> {
+  const db = await getDb();
+  const normalized = username.trim().toLowerCase();
+  await db.put('playerStats', {
+    username: normalized,
+    stats,
+    savedAt: Date.now(),
+  });
+}
+
+export async function loadPlayerStats(username: string): Promise<PlayerStats | null> {
+  const db = await getDb();
+  const normalized = username.trim().toLowerCase();
+  const entry = await db.get('playerStats', normalized);
+  return entry?.stats ?? null;
+}
+
+export async function getCachedGameAccuracy(
+  gameUrl: string,
+  username: string,
+  depth: number,
+  accuracyVersion: string = ACCURACY_VERSION
+): Promise<GamePhaseAccuracy | null> {
+  const db = await getDb();
+  const key = buildAccuracyCacheKey(gameUrl, username, depth, accuracyVersion);
+  return (await db.get('gameAccuracies', key)) ?? null;
+}
+
+export async function getCachedGameAccuraciesBatch(
+  gameUrls: string[],
+  username: string,
+  depth: number,
+  accuracyVersion: string = ACCURACY_VERSION
+): Promise<Map<string, GamePhaseAccuracy>> {
+  const db = await getDb();
+  const tx = db.transaction('gameAccuracies', 'readonly');
+  const store = tx.objectStore('gameAccuracies');
+  const results = new Map<string, GamePhaseAccuracy>();
+
+  const lookups = await Promise.all(
+    gameUrls.map(async (url) => {
+      const key = buildAccuracyCacheKey(url, username, depth, accuracyVersion);
+      const record = await store.get(key);
+      return { url, record };
+    })
+  );
+
+  for (const { url, record } of lookups) {
+    if (record) {
+      results.set(url, record);
+    }
+  }
+  await tx.done;
+  return results;
+}
+
+export async function putCachedGameAccuracy(record: GamePhaseAccuracy): Promise<void> {
+  const db = await getDb();
+  await db.put('gameAccuracies', record);
+}
+
+export async function loadCachedGamesForUser(
+  username: string,
+  algorithmVersion: string = BRILLIANT_CONFIG.ALGORITHM_VERSION
+): Promise<AnalyzedGameRecord[]> {
+  const db = await getDb();
+  const normalized = username.trim().toLowerCase();
+  const records = await db.getAllFromIndex('analyzedGames', 'by-user-version', [
+    normalized,
+    algorithmVersion,
+  ]);
+  return records.sort((a, b) => b.endTime - a.endTime);
+}
+
+export async function loadCachedAccuraciesForUser(
+  username: string,
+  depth?: number
+): Promise<GamePhaseAccuracy[]> {
+  const db = await getDb();
+  const normalized = username.trim().toLowerCase();
+  if (typeof depth === 'number') {
+    const records = await db.getAllFromIndex('gameAccuracies', 'by-user-depth', [
+      normalized,
+      depth,
+    ]);
+    return records.sort((a, b) => b.endTime - a.endTime);
+  }
+  const all = await db.getAll('gameAccuracies');
+  return all
+    .filter((r) => r.username === normalized)
+    .sort((a, b) => b.endTime - a.endTime);
 }
 
 export async function resetDbForTests(): Promise<void> {

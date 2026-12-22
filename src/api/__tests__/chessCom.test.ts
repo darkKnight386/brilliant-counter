@@ -3,6 +3,7 @@ import {
   ChessComApiError,
   fetchPlayerGames,
   fetchPlayerProfile,
+  fetchPlayerStats,
   normalizeUsername,
   pgnHasMoves,
   type ChessComGameRaw,
@@ -272,5 +273,113 @@ describe('fetchPlayerGames', () => {
     await expect(
       fetchPlayerGames('newplayer', { limit: 50, timeControl: 'all', fetchFn: mockFetch })
     ).rejects.toMatchObject({ code: 'NO_GAMES' });
+  });
+
+  it('extracts accuracies, result reasons, ECO/opening name, and move count', async () => {
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/games/archives')) {
+        return new Response(
+          JSON.stringify({ archives: ['https://api.chess.com/pub/player/hikaru/games/2026/12'] }),
+          { status: 200 }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          games: [
+            makeRawGame({
+              url: 'acc-game',
+              pgn: '[Event "Live"]\n[ECO "C65"]\n[ECOUrl "https://www.chess.com/openings/Ruy-Lopez-Opening-Berlin-Defense"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bb5 Nf6 1-0',
+              accuracies: { white: 91.4, black: 83.2 },
+              white: { username: 'Hikaru', rating: 3250, result: 'win' },
+              black: { username: 'Opp', rating: 3100, result: 'checkmated' },
+            }),
+          ],
+        }),
+        { status: 200 }
+      );
+    });
+
+    const result = await fetchPlayerGames('hikaru', {
+      limit: 10,
+      timeControl: 'all',
+      fetchFn: mockFetch,
+    });
+    expect(result.games[0]).toMatchObject({
+      userAccuracy: 91.4,
+      opponentAccuracy: 83.2,
+      userResultReason: 'win',
+      opponentResultReason: 'checkmated',
+      eco: 'C65',
+      openingName: 'Ruy Lopez Opening Berlin Defense',
+      moveCount: 3,
+    });
+  });
+});
+
+describe('fetchPlayerStats and extended profile metadata', () => {
+  it('parses extended profile metadata including countryCode', async () => {
+    const mockFetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          username: 'Hikaru',
+          url: 'https://www.chess.com/member/Hikaru',
+          country: 'https://api.chess.com/pub/country/US',
+          followers: 1500000,
+          joined: 1388534400,
+          last_online: 1797465600,
+          league: 'Legend',
+          is_streamer: true,
+          verified: true,
+        }),
+        { status: 200 }
+      )
+    );
+
+    const profile = await fetchPlayerProfile('hikaru', { fetchFn: mockFetch });
+    expect(profile).toMatchObject({
+      countryCode: 'US',
+      followers: 1500000,
+      joined: 1388534400,
+      lastOnline: 1797465600,
+      league: 'Legend',
+      isStreamer: true,
+      verified: true,
+    });
+  });
+
+  it('parses ratings, records, puzzles, and puzzle rush from /stats', async () => {
+    const mockFetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          chess_rapid: {
+            last: { rating: 2780, date: 1797000000 },
+            best: { rating: 2900, date: 1750000000, game: 'https://www.chess.com/game/live/1' },
+            record: { win: 100, loss: 20, draw: 15 },
+          },
+          chess_blitz: {
+            last: { rating: 3250, date: 1797100000 },
+            record: { win: 2000, loss: 400, draw: 300 },
+          },
+          tactics: { highest: { rating: 3500 }, lowest: { rating: 1200 } },
+          puzzle_rush: { best: { score: 65 } },
+        }),
+        { status: 200 }
+      )
+    );
+
+    const stats = await fetchPlayerStats('hikaru', { fetchFn: mockFetch });
+    expect(stats.rapid).toMatchObject({
+      current: 2780,
+      best: 2900,
+      wins: 100,
+      losses: 20,
+      draws: 15,
+    });
+    expect(stats.blitz?.current).toBe(3250);
+    expect(stats.bullet).toBeUndefined();
+    expect(stats.puzzlesBest).toBe(3500);
+    expect(stats.puzzlesLowest).toBe(1200);
+    expect(stats.puzzleRushBest).toBe(65);
   });
 });

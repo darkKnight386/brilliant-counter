@@ -1,19 +1,26 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Sparkles, UserRound } from 'lucide-react';
 import {
   ChessComApiError,
   fetchPlayerGames,
   fetchPlayerProfile,
+  fetchPlayerStats,
   normalizeUsername,
 } from './api/chessCom';
 import {
   clearActiveJob,
   loadActiveJob,
+  loadCachedAccuraciesForUser,
+  loadCachedGamesForUser,
   loadLastSummary,
+  loadPlayerStats,
   saveLastSummary,
+  savePlayerStats,
   type SavedJobSession,
 } from './cache/brilliantCache';
 import { Footer } from './components/Footer';
 import { HomePage } from './components/HomePage';
+import { PlayerDetailsPage } from './components/PlayerDetailsPage';
 import { ProgressPage } from './components/ProgressPage';
 import { ResultsPage } from './components/ResultsPage';
 import {
@@ -21,21 +28,31 @@ import {
   type AnalysisProgressSnapshot,
   type AnalysisSummary,
 } from './engine/analysisRunner';
+import {
+  buildPlayerAccuracySummary,
+  PhaseAccuracyRunner,
+  type PhaseAccuracyProgress,
+} from './engine/phaseAccuracyRunner';
+import { buildPlayerDetails } from './engine/playerStatsAnalyzer';
 import { EngineLoadError } from './engine/uciEngine';
 import type {
+  AnalyzedGameRecord,
   BrilliantMove,
   GameCountOption,
+  PlayerAccuracySummary,
   PlayerProfile,
+  PlayerStats,
   TimeControlFilter,
 } from './types/chess';
 import { getStockfishPoolSize } from './workers/stockfishPool';
 
-type RouteView = 'home' | 'analyze' | 'results';
+type RouteView = 'home' | 'analyze' | 'results' | 'details';
 
 function parseHashRoute(): RouteView {
   const hash = window.location.hash.replace(/^#/, '');
   if (hash === '/analyze') return 'analyze';
   if (hash === '/results') return 'results';
+  if (hash === '/details') return 'details';
   return 'home';
 }
 
@@ -87,8 +104,18 @@ export function App() {
   const [summary, setSummary] = useState<AnalysisSummary | null>(null);
   const [savedResultsAvailable, setSavedResultsAvailable] = useState(false);
 
+  const [playerStats, setPlayerStats] = useState<PlayerStats | null>(null);
+  const [statsLoading, setStatsLoading] = useState(false);
+  const [statsError, setStatsError] = useState<string | null>(null);
+  const [hydratedRecords, setHydratedRecords] = useState<AnalyzedGameRecord[]>([]);
+
+  const [accuracySummary, setAccuracySummary] = useState<PlayerAccuracySummary | null>(null);
+  const [accuracyProgress, setAccuracyProgress] = useState<PhaseAccuracyProgress | null>(null);
+  const [accuracyError, setAccuracyError] = useState<string | null>(null);
+
   const runnerRef = useRef<AnalysisRunner | null>(null);
   const fetchAbortRef = useRef<AbortController | null>(null);
+  const accuracyRunnerRef = useRef<PhaseAccuracyRunner | null>(null);
   const bootedRef = useRef(false);
 
   useEffect(() => {
@@ -100,8 +127,77 @@ export function App() {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
+  const refreshPlayerStatsForUser = useCallback(async (targetUser: string) => {
+    const normalized = targetUser.trim().toLowerCase();
+    if (!normalized) return;
+    setStatsLoading(true);
+    setStatsError(null);
+    try {
+      const stats = await fetchPlayerStats(normalized);
+      setPlayerStats(stats);
+      await savePlayerStats(normalized, stats).catch(() => {});
+    } catch (err) {
+      setStatsError(mapErrorToFriendlyMessage(err));
+    } finally {
+      setStatsLoading(false);
+    }
+  }, []);
+
+  const hydrateDetailsData = useCallback(
+    async (targetSummary: AnalysisSummary) => {
+      const normalized = targetSummary.username.trim().toLowerCase();
+
+      if (targetSummary.playerStats) {
+        setPlayerStats(targetSummary.playerStats);
+        setStatsError(null);
+      } else {
+        const cachedStats = await loadPlayerStats(normalized).catch(() => null);
+        if (cachedStats) {
+          setPlayerStats(cachedStats);
+        } else {
+          void refreshPlayerStatsForUser(normalized);
+        }
+      }
+
+      if (targetSummary.gameRecords && targetSummary.gameRecords.length > 0) {
+        setHydratedRecords(targetSummary.gameRecords);
+      } else {
+        const cachedRecords = await loadCachedGamesForUser(normalized).catch(() => []);
+        setHydratedRecords(cachedRecords);
+      }
+
+      const cachedAccuracies = await loadCachedAccuraciesForUser(normalized).catch(() => []);
+      if (cachedAccuracies.length > 0) {
+        const latestDepth = cachedAccuracies[0].depth;
+        const sameDepth = cachedAccuracies.filter((a) => a.depth === latestDepth);
+        setAccuracySummary(
+          buildPlayerAccuracySummary(
+            normalized,
+            latestDepth,
+            sameDepth,
+            sameDepth.length,
+            0
+          )
+        );
+      } else {
+        setAccuracySummary(null);
+      }
+    },
+    [refreshPlayerStatsForUser]
+  );
+
   const executeAnalysisJob = useCallback(
-    async (session: Omit<SavedJobSession, 'jobId' | 'updatedAt'>, startPaused: boolean) => {
+    async (
+      session: Omit<SavedJobSession, 'jobId' | 'updatedAt'>,
+      startPaused: boolean,
+      initialStats?: PlayerStats | null
+    ) => {
+      accuracyRunnerRef.current?.cancel();
+      accuracyRunnerRef.current = null;
+      setAccuracySummary(null);
+      setAccuracyProgress(null);
+      setAccuracyError(null);
+
       const runner = new AnalysisRunner();
       runnerRef.current = runner;
 
@@ -124,6 +220,7 @@ export function App() {
         const result = await runner.run({
           username: session.username,
           profile: session.profile,
+          playerStats: initialStats ?? null,
           limit: session.limit,
           timeControl: session.timeControl,
           games: session.games,
@@ -139,9 +236,14 @@ export function App() {
         await saveLastSummary(result);
         setSavedResultsAvailable(true);
         setSummary(result);
+        setHydratedRecords(result.gameRecords ?? []);
+        if (result.playerStats) {
+          setPlayerStats(result.playerStats);
+        }
         runnerRef.current = null;
         setRoute('results');
         setHashRoute('results');
+        void hydrateDetailsData(result);
       } catch (err) {
         runnerRef.current = null;
         if (err instanceof DOMException && err.name === 'AbortError') {
@@ -153,10 +255,10 @@ export function App() {
         setHashRoute('home');
       }
     },
-    []
+    [hydrateDetailsData]
   );
 
-  // Restore active scan on tab reopen or last summary on #/results refresh
+  // Restore active scan on tab reopen or last summary on #/results / #/details refresh
   useEffect(() => {
     if (bootedRef.current) return;
     bootedRef.current = true;
@@ -171,17 +273,21 @@ export function App() {
         if (lastSummary) {
           setSummary(lastSummary);
           setSavedResultsAvailable(true);
+          void hydrateDetailsData(lastSummary);
         }
 
         if (activeJob && activeJob.games.length > 0) {
-          await executeAnalysisJob(activeJob, activeJob.status === 'paused');
+          const cachedStats = await loadPlayerStats(activeJob.username).catch(() => null);
+          if (cachedStats) setPlayerStats(cachedStats);
+          await executeAnalysisJob(activeJob, activeJob.status === 'paused', cachedStats);
           return;
         }
 
-        if (parseHashRoute() === 'results' && !lastSummary) {
+        const initialRoute = parseHashRoute();
+        if ((initialRoute === 'results' || initialRoute === 'details') && !lastSummary) {
           setRoute('home');
           setHashRoute('home');
-        } else if (parseHashRoute() === 'analyze' && !activeJob) {
+        } else if (initialRoute === 'analyze' && !activeJob) {
           setRoute('home');
           setHashRoute('home');
         }
@@ -189,7 +295,7 @@ export function App() {
         // ignore startup restore errors
       }
     })();
-  }, [executeAnalysisJob]);
+  }, [executeAnalysisJob, hydrateDetailsData]);
 
   const handleStartAnalysis = async (params: {
     username: string;
@@ -197,6 +303,14 @@ export function App() {
     timeControl: TimeControlFilter;
   }) => {
     setErrorMessage(null);
+    accuracyRunnerRef.current?.cancel();
+    accuracyRunnerRef.current = null;
+    setAccuracySummary(null);
+    setAccuracyProgress(null);
+    setAccuracyError(null);
+    setPlayerStats(null);
+    setStatsError(null);
+    setHydratedRecords([]);
 
     let normalized: string;
     try {
@@ -225,7 +339,15 @@ export function App() {
         signal: abortController.signal,
       });
       setProfile(playerProfile);
-      setFetchStatusText('Fetching monthly game archives...');
+      setFetchStatusText('Fetching player stats & monthly game archives...');
+
+      const statsPromise = fetchPlayerStats(normalized, { signal: abortController.signal })
+        .then(async (stats) => {
+          setPlayerStats(stats);
+          await savePlayerStats(normalized, stats).catch(() => {});
+          return stats;
+        })
+        .catch(() => null);
 
       const gamesResult = await fetchPlayerGames(normalized, {
         limit: params.limit,
@@ -238,6 +360,7 @@ export function App() {
         },
       });
 
+      const fetchedStats = await statsPromise;
       fetchAbortRef.current = null;
       await executeAnalysisJob(
         {
@@ -250,7 +373,8 @@ export function App() {
           startedAt: Date.now(),
           elapsedMsBeforePause: 0,
         },
-        false
+        false,
+        fetchedStats
       );
     } catch (err) {
       fetchAbortRef.current = null;
@@ -290,6 +414,66 @@ export function App() {
     setHashRoute('home');
   };
 
+  const availableGames = useMemo<AnalyzedGameRecord[]>(() => {
+    if (summary?.gameRecords && summary.gameRecords.length > 0) {
+      return summary.gameRecords;
+    }
+    return hydratedRecords;
+  }, [summary, hydratedRecords]);
+
+  const playerDetails = useMemo(() => {
+    if (!summary) return null;
+    return buildPlayerDetails({
+      username: summary.username,
+      profile: summary.profile,
+      stats: playerStats ?? summary.playerStats ?? null,
+      games: availableGames,
+      brilliants: summary.brilliants,
+    });
+  }, [summary, playerStats, availableGames]);
+
+  const handleRunAccuracyScan = useCallback(
+    async (gameLimit: number, depth: number) => {
+      if (!summary || availableGames.length === 0) return;
+
+      accuracyRunnerRef.current?.cancel();
+      const runner = new PhaseAccuracyRunner({ depth });
+      accuracyRunnerRef.current = runner;
+      setAccuracyError(null);
+
+      const targetGames = [...availableGames]
+        .sort((a, b) => b.endTime - a.endTime)
+        .slice(0, Math.max(1, gameLimit));
+
+      try {
+        const result = await runner.run({
+          username: summary.username,
+          games: targetGames,
+          depth,
+          onProgress: (p) => setAccuracyProgress(p),
+          onPartialSummary: (partial) => setAccuracySummary(partial),
+        });
+        setAccuracySummary(result);
+        accuracyRunnerRef.current = null;
+      } catch (err) {
+        accuracyRunnerRef.current = null;
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return;
+        }
+        setAccuracyError(mapErrorToFriendlyMessage(err));
+      }
+    },
+    [summary, availableGames]
+  );
+
+  const handleCancelAccuracyScan = useCallback(() => {
+    accuracyRunnerRef.current?.cancel();
+    accuracyRunnerRef.current = null;
+    setAccuracyProgress((prev) => (prev ? { ...prev, status: 'cancelled' } : null));
+  }, []);
+
+  const showReportTabs = (route === 'results' || route === 'details') && Boolean(summary);
+
   return (
     <div className="flex min-h-screen flex-col">
       {/* Top Navbar */}
@@ -322,6 +506,62 @@ export function App() {
           )}
         </div>
       </header>
+
+      {/* Segmented Report Tabs */}
+      {showReportTabs && summary && (
+        <nav
+          aria-label="Report sections"
+          className="border-b border-slate-800/80 bg-slate-950/45 backdrop-blur"
+        >
+          <div className="mx-auto flex max-w-6xl items-center gap-2 px-4 py-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                setRoute('results');
+                setHashRoute('results');
+              }}
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                route === 'results'
+                  ? 'bg-teal-500/15 text-teal-200 ring-1 ring-teal-400/50'
+                  : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
+              }`}
+              aria-current={route === 'results' ? 'page' : undefined}
+            >
+              <Sparkles className="h-4 w-4 text-teal-300" />
+              <span>Brilliant Moves</span>
+              <span className="rounded-md bg-slate-950/80 px-1.5 py-0.5 font-mono text-xs text-teal-300">
+                {summary.brilliants.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setRoute('details');
+                setHashRoute('details');
+                if (!accuracyRunnerRef.current) {
+                  void hydrateDetailsData(summary);
+                }
+              }}
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                route === 'details'
+                  ? 'bg-teal-500/15 text-teal-200 ring-1 ring-teal-400/50'
+                  : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
+              }`}
+              aria-current={route === 'details' ? 'page' : undefined}
+            >
+              <UserRound className="h-4 w-4 text-teal-300" />
+              <span>Player Details</span>
+              {accuracySummary?.overall.accuracy !== null &&
+                accuracySummary?.overall.accuracy !== undefined && (
+                  <span className="rounded-md bg-slate-950/80 px-1.5 py-0.5 font-mono text-xs text-teal-300">
+                    {accuracySummary.overall.accuracy.toFixed(1)}%
+                  </span>
+                )}
+            </button>
+          </div>
+        </nav>
+      )}
 
       {route === 'home' && (
         <HomePage
@@ -356,7 +596,23 @@ export function App() {
         <ResultsPage summary={summary} onNewSearch={handleNewSearch} />
       )}
 
-      {route === 'results' && !summary && (
+      {route === 'details' && summary && playerDetails && (
+        <PlayerDetailsPage
+          details={playerDetails}
+          statsLoading={statsLoading}
+          statsError={statsError}
+          onRefreshStats={() => void refreshPlayerStatsForUser(summary.username)}
+          accuracySummary={accuracySummary}
+          accuracyProgress={accuracyProgress}
+          accuracyError={accuracyError}
+          totalAvailableGames={availableGames.length}
+          onRunAccuracyScan={handleRunAccuracyScan}
+          onCancelAccuracyScan={handleCancelAccuracyScan}
+          onNewSearch={handleNewSearch}
+        />
+      )}
+
+      {(route === 'results' || route === 'details') && !summary && (
         <HomePage
           initialUsername={username}
           initialLimit={limit}
