@@ -370,3 +370,139 @@ Added as a separate `#/details` tab alongside `#/results` (`Brilliant Moves`), s
     - `Mute Exch v8`: `11/13 (84.6%)` | FP: `2` | Missed: `0`
     - `En Croissant`: `10/13 (76.9%)` | FP: `0` | Missed: `3`
   - **Tests**: `src/engine/lab/__tests__/algorithmLab.test.ts` (7 tests) + updated `src/components/__tests__/App.test.tsx`.
+
+---
+
+## 14. Workflow Preferences & Latest Status
+
+- **Do NOT auto-push**: Always ask the user for confirmation before running `git push` (commit/stage locally only if requested or leave changes ready locally).
+- **Keep `context.md` updated**: Update `context.md` after every message to reflect the latest state, decisions, and changes.
+- **Current repo status (2026-12-23)**:
+  - Last pushed commit on `origin/main`: `326aaac` (`Add Algorithm Lab (#/lab) with 10 Brilliant, 8 Accuracy, and 5 Grading test models`).
+  - Local uncommitted change: Sections 14–15 updates to `context.md` (not pushed; waiting on user approval).
+
+---
+
+## 15. Chessigma 100-Game Brilliant Benchmark (`v3.1.0`, Read-Only Run)
+
+Benchmarked the real detector (`findSacrificeCandidatesFromPgn` + `evaluateCandidateWithEngine`, Stockfish 19 Lite, depth 10→18→14) against `https://www.chessigma.com/benchmarks/brilliant/data` (`100` games, `7,552` half-moves, avg Elo `1309`, 1-based `ply`, `0` errors, `134.4s` across 3 workers). No detector code was modified.
+
+- **Caught**: **`28 / 100`** (`28.0%` recall)
+- **Missed**: **`72 / 100`**
+  - **Step 1 (`33`)**: `22` continuing/already-hanging indirect sacrifices (`lossBefore >= lossAfter && lossBefore >= 2`), `10` `netSacrifice = 1` (`< MIN_NET_SACRIFICE = 2`), `1` promotion-subtraction (`#95 50...e1=Q+`, `raw=9, promoGain=8 → net=1`).
+  - **Step 2 (`39`)**: `21` rejected by `real-sacrifice` check (depth-14 2-move non-pawn recovery — temporary/deflection/fork sacrifices with `epLost = 0.000` on most), `12` `confirm-pass` `epLost` only (`0.020–0.066`, 10/12 under 1400 Elo), `3` `confirm-pass` `epAlt >= 0.92` only (`#9, #32, #54`), `2` both `epLost` + `epAlt` (`#8, #25`), `1` `fast-pass` `epAlt = 1.000` (`#69`).
+- **Extra Flagged / False Positives (`7` total — precision `28/35 = 80.0%`)**:
+  - `2` same-side: `#47 25...Rf1+`, `#98 26.Rxe6` (Chess.com labeled the next move `27.Kxf1` instead).
+  - `5` opponent-side: **`4` escaped check (`inCheckBefore = true`)** where `seeBeforeMove()` returns `0` (`#79 27...Kh7`, `#81 52...Rf6`, `#84 14.Kc1`, `#84 15.Kb1`), plus `#24 33...Bc4` (`epAlt = 0.915`, just under `0.92`).
+
+---
+
+## 16. `seeBeforeMove()` In-Check Fix & Isolated Odd-Split Experiments (Unpushed)
+
+- **Applied fix (approved):** `seeBeforeMove()` in `src/engine/sacrificeFilter.ts` now uses a pseudo-legal SEE helper (`seePseudoLegal`) when `chessBefore.inCheck()` is `true` instead of returning `0`. Added synthetic unit test in `src/engine/__tests__/sacrificeFilter.test.ts` (`11/11` passing).
+- **Split definition (0-based `#0–#99`, 50 games each):** Odd (`#1, #3, ..., #99`) = dev; Even (`#0, #2, ..., #98`) = locked final test.
+- **Before vs. After `seeBeforeMove()` fix (`0` errors):**
+  - Odd (dev): `15/50` → **`15/50`** caught | `35` → `35` missed | `3` → **`1`** false flags | precision `83.3%` → **`93.8%`** (`124 → 99` candidates)
+  - Even (test): `13/50` → **`13/50`** caught | `37` → `37` missed | `4` → **`2`** false flags | precision `76.5%` → **`86.7%`** (`126 → 105` candidates)
+- **Isolated experiments on Odd (dev) games ONLY (NOT applied to detector; Even untouched):**
+  - **Baseline Odd:** `15/50` caught, `1` false flag, `93.8%` precision.
+  - **Exp 1a (`REAL_SACRIFICE_LOOKAHEAD_USER_MOVES = 1`):** `+1` caught (`16/50`), `+0` false flags (`1`), `94.1%` precision.
+  - **Exp 1b (`ENABLE_REAL_SACRIFICE_CHECK = false`):** `+10` caught (`25/50`), `+6` false flags (`7`), `78.1%` precision.
+  - **Exp 2a (Allow already-hanging indirect, unconditional):** `+6` caught (`21/50`), `+5` false flags (`6`), `77.8%` precision.
+  - **Exp 2c (Allow indirect if `!inCheckBefore`):** `+6` caught (`21/50`), `+3` false flags (`4`), `84.0%` precision.
+  - **Exp 2b (Allow indirect if `!inCheckBefore && (check || capture)`):** `+4` caught (`19/50`), `+1` false flag (`2`), `90.5%` precision.
+- **Repo state:** `seeBeforeMove()` fix + test committed and pushed as `d26d568`.
+
+---
+
+## 17. `1a + 2b` Split Validation, `1b` Analysis & 10-Algorithm Chessigma Benchmark (Local, Unpushed)
+
+### A. `1a + 2b` Applied Locally *(NOT committed or pushed — waiting for approval)*
+- `1a`: `REAL_SACRIFICE_LOOKAHEAD_USER_MOVES: 2 → 1` (`src/config/brilliantConfig.ts`)
+- `2b`: Allow already-hanging unmoved pieces in `src/engine/sacrificeFilter.ts` when `!cleanBefore.inCheck()` and move is active (capture or check).
+- **Odd (dev, 50 games):** `15/50 → 21/50` caught (`+6`), missed `35 → 29` (`S1:12, S2:17`), false flags `1 → 2` (`#29 7.Nxc3`, `#47 25...Rf1+`), precision **`91.3%`** (`21/23`). Zero unexpected new FPs.
+- **Even (locked test, 50 games, run once, zero tuning):** `13/50 → 17/50` caught (`+4`), missed `37 → 33` (`S1:13, S2:20`), false flags `2 → 2` (`#24 33...Bc4`, `#72 15.Nxd5`), precision **`89.5%`** (`17/19`).
+- **Combined (all 100 games):** `28/100 → 38/100` (`+10` catches), false flags `3 → 4`, precision **`90.5%`** (`38/42`, above 80% threshold).
+- **Existing regression test trade-off (caused by `1a`):** `sacrificeFilter.test.ts` passed (`11/11`), `labeledExamples.test.ts` `12/13` (`hikaru-bxe5-fork` turned `true` because it recovers material on user move 2), `engineCheck.test.ts` `13/14` (direct `checkRealSacrifice` assertion on `Qd3xb5` expects `false` via 2-move `Qxb6` winback; `labeledExamples.test.ts` still rejects `qxb5` via `epLost`).
+
+### B. `1b` Odd-Split Comparison (`10` Good Catches vs. `6` False Flags — NOT applied)
+- Proposed general chess rule (unapplied): allow temporary/deflection sacrifices only when `#1` engine move (`epLost === 0`), `epAfter < 0.92`, `epAlt < 0.91`, and 1-move post-accept piece balance does not jump `>= +2` (`Δpiece <= 1`). On odd dev games, keeps **`7/10`** catches vs. **`1/6`** false flags (`22/50` caught, `2` FPs, `91.7%` precision).
+
+### C. All 10 Algorithm Lab Detectors vs. Chessigma 100 Brilliants (`depth 14`, `237` positions, `97.0s`)
+*(Recall exact over all `100` targets; `FP*` measured over the `137` non-target Step 1 candidates from the in-check-fixed baseline — lower bound for full-game FPs except `Ours v3.1` which scanned all `7,552` half-moves.)*
+- `Chesskit`: `56/100` caught | `44` missed | `FP*=21` | `prec*=72.7%`
+- `Analyzer V2`: `50/100` caught | `50` missed | `FP*=17` | `prec*=74.6%`
+- `Mute Exch v8`: `48/100` caught | `52` missed | `FP*=5` | `prec*=90.6%`
+- `Wazir`: `47/100` caught | `53` missed | `FP*=20` | `prec*=70.1%`
+- `Freechess`: `46/100` caught | `54` missed | `FP*=5` | `prec*=90.2%`
+- `WintrChess`: `42/100` caught | `58` missed | `FP*=5` | `prec*=89.4%`
+- `WhatIsThisPos`: `41/100` caught | `59` missed | `FP*=0` | `prec*=100.0%`
+- `Ours v3.1` (baseline w/ in-check fix): `28/100` caught | `72` missed | `FP*=3` | `prec*=90.3%` *(with local `1a+2b`: `38/100`, `4` FP, `90.5%`)*
+- `WintrLib`: `21/100` caught | `79` missed | `FP*=2` | `prec*=91.3%`
+- `En Croissant`: `21/100` caught | `79` missed | `FP*=8` | `prec*=72.4%`
+
+- **Local uncommitted changes:** `src/config/brilliantConfig.ts` (`1a`), `src/engine/sacrificeFilter.ts` (`2b`), `context.md`. **Not pushed.**
+
+---
+
+## 18. `2b` Pushed (`d20a0c9`), Proposed `1b` Rule, & Full `Mute Exchange v8` Audit
+
+- **Reverted `1a` (`REAL_SACRIFICE_LOOKAHEAD_USER_MOVES: 2`), kept `2b`, full test suite passed:** `13/13` files, `116/116` tests, `tsc --noEmit` clean.
+- **`2b` alone benchmark (committed & pushed to `origin/main` as `d20a0c9`):**
+  - Odd (dev, 50): `15/50 → 19/50` (`+4`), `2` FP (`#29 7.Nxc3`, `#47 25...Rf1+`), precision **`90.5%`** (`19/21`).
+  - Even (test, 50): `13/50 → 15/50` (`+2`), `3` FP (`#24 33...Bc4`, `#72 15.Nxd5`, `#98 26.Rxe6`), precision **`83.3%`** (`15/18`).
+  - Combined (100): **`34/100`** (`+6`), `5` FP, precision **`87.2%`** (`34/39`).
+- **Proposed `1b` rule on Odd (dev) games ONLY (NOT applied to live detector):**
+  - Rule: allow blocked `real-sacrifice` moves if `#1` engine move (`epLost === 0`), `epPlayed < 0.92`, `epAlt < 0.91`, and `Δpiece <= 1`.
+  - On top of `2b` (`19/50`, `2` FP, `90.5%`):
+    - **1-move `Δpiece <= 1`:** `+5` caught (`24/50`), `+0` FP (`2`), precision **`92.3%`** (`24/26`).
+    - **Full-line `Δpiece <= 1`:** `+7` caught (`26/50`), `+1` FP (`3`), precision **`89.7%`** (`26/29`).
+- **`Mute Exchange v8` across ALL `7,552` half-moves (`depth 12`, MultiPV 2 + 1 reply, cutoff `0.8193`, `0` errors, `59.4s`):**
+  - Board gate (`offers.some(o => o[3] >= 2)`): `871` candidates, **`100/100`** targets passed gate.
+  - Caught: **`47/100`** | Missed: `53` | Real false flags: **`6`** (`same:4, opp:2`) | Real precision: **`88.7%`** (`47/53`).
+  - Split: Odd `26/50`, `4` FP (`86.7%`); Even `21/50`, `2` FP (`91.3%`).
+- **`Mute Exchange v8` training, overlap & license:**
+  - `HistGradientBoostingClassifier` (400 trees, lr `0.05`, max 31 leaves, 91 features, Stockfish 18 evidence) trained on `33,037` candidates (`7,806` Brilliant) from `7` titled accounts (`gothamchess`, `hansen`, `hikaru`, `knvb`, `magnuscarlsen`, `nelsi`, `witty_alien`), cutoff `0.8193` chosen via 5-fold game-grouped CV.
+  - **Overlap with Chessigma 100 games:** **`0` shared game IDs** (checked `7,018` in `candidates.csv.gz` & `1,005` in `chesscom-review-moves.csv.gz`) and **`0` shared players**.
+  - **License:** **`AGPL-3.0-only`** (`open-brilly-finder/THIRD_PARTY.md`; also notes `wintrchess-lib` is `AGPL-3.0-only`). Free to use/modify/host, **but** any network-served/public build containing it requires releasing the entire combined app under AGPL-3.0 (Section 13).
+- **Repo state:** `d20a0c9` pushed to `origin/main`. Local uncommitted change: `context.md` only (not pushed).
+
+---
+
+## 19. 1-Move `Δpiece <= 1` Rule Tested & Reverted + License Audit
+
+- **1-move `Δpiece <= 1` rule (applied locally in `src/engine/brilliantEvaluator.ts`, then REVERTED):**
+  - Full test suite: **`115/116` passed** (`engineCheck.test.ts` `14/14` passed), **`1` failed** (`labeledExamples.test.ts`: `hikaru-bxe5-fork` flipped to `true` because `31.Rxd8` lands on move 2).
+  - Locked Even split (run once, no tuning): **`17/50`** caught (`+2` vs `15/50`), missed `33` (`S1:13, S2:20`), false flags **`5`** (`#10 27.Rxg7`, `#24 33...Bc4`, `#72 15.Nxd5`, `#98 7.dxc5`, `#98 26.Rxe6`), precision **`77.3%`** (`17/22`, **below `80%`**).
+  - **Outcome:** Failed both the all-tests-pass gate and the `>80%` precision gate → **reverted `src/engine/brilliantEvaluator.ts`** cleanly back to `d20a0c9`. Did NOT test the full-line version on even games.
+- **License audit (read-only; no files changed):**
+  - `stockfish` `19.0.2`: `GPL-3.0` (separate Web Worker `.js`/`.wasm` files in `public/stockfish/`, `Copying.txt` already shipped).
+  - `chessops` `0.15.2`: `GPL-3.0-or-later` (directly imported ONLY by `src/engine/lab/upstream/open-brilly-finder/noSweatBrilliantExchange.ts`).
+  - `Dash1971/open-brilly-finder` (`Mute Exchange v8`): `AGPL-3.0-only` (bundled in the lazy-loaded Algorithm Lab chunk; requires AGPL-3.0 + source link/notices for the entire combined web app when served publicly).
+  - All other runtime packages are permissive (`chess.js` `BSD-2-Clause`, `react`/`react-dom`/`react-chessboard` `MIT`, `idb`/`lucide-react` `ISC`). Repo currently has **no root `LICENSE` file**.
+- **Repo state:** Code matches `origin/main` at `d20a0c9`. Local uncommitted change: `context.md` only (not pushed).
+
+---
+
+## 20. Secret/Privacy Audit & Local AGPL-3.0 Release Prep (Unpushed)
+
+- **Repository visibility:** **`PUBLIC`** (`https://github.com/darkKnight386/brilliant-counter`, `isPrivate: false`, `licenseInfo: null` on GitHub until `LICENSE` is pushed).
+- **Secret & privacy audit (all 81 tracked files + full git history + `context.md`):**
+  - **No passwords, API keys, tokens, private keys, or personal email addresses found.**
+  - Git commit author uses GitHub's privacy email (`265321177+darkKnight386@users.noreply.github.com`), with full name `Chethan Kolli` visible in history.
+  - **One personal local path found:** `README.md:32` contains `c:\Users\raghu\Desktop\random\website\brilliant-counter` (also present in initial commit `c97a3f2`). Left untouched pending user decision.
+  - False-positive regex hits verified harmless: `token` (UCI/PGN move parsing & GitHub Actions `id-token: write`), `/home/web_user` (Emscripten default inside Stockfish JS).
+- **Prepared locally (NOT committed, NOT pushed, visibility NOT changed):**
+  - Added canonical GNU **AGPL-3.0** `LICENSE` (`661` lines) at repo root.
+  - Added visible **Source Code (GitHub)**, **AGPL-3.0 License**, and **Third-Party Notices** links to `src/components/Footer.tsx` (preserving Stockfish GPL-3.0 + `Copying.txt` and `lichess-org/chess-openings` links), plus footer link assertions in `src/components/__tests__/App.test.tsx`.
+  - Updated `THIRD_PARTY.md` to mark `Mute Exchange v8` & `wintrchess-lib` as `AGPL-3.0-only`, `chessops` as `GPL-3.0-or-later`, and added `chess.js` (`BSD-2-Clause`) + `React`/`react-chessboard`/`idb`/`lucide-react` (`MIT`/`ISC`).
+- **README cleanup & license release:** Rewrote `README.md` with current features (`v3.1.0`, Stockfish Lite/Normal, Player Details, Algorithm Lab `#/lab`, scripts, layout, AGPL-3.0 & `THIRD_PARTY.md`), removing the personal Windows path from line 32 *(note: still present in initial commit `c97a3f2` unless history is rewritten)*.
+- **Repo state:** Committing and pushing `LICENSE`, `THIRD_PARTY.md`, `README.md`, `src/components/Footer.tsx`, `src/components/__tests__/App.test.tsx`, and `context.md` to `origin/main` per user request.
+
+
+
+
+
+
+
+

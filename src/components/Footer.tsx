@@ -63,6 +63,34 @@ export const Footer: React.FC = () => {
             </a>
           </span>
         </p>
+        <p className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-slate-400">
+          <a
+            href="https://github.com/darkKnight386/brilliant-counter"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-teal-400 underline decoration-teal-500/40 underline-offset-2 hover:text-teal-300"
+          >
+            Source Code (GitHub)
+          </a>
+          <span className="text-slate-600">•</span>
+          <a
+            href="https://github.com/darkKnight386/brilliant-counter/blob/main/LICENSE"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-slate-400 underline underline-offset-2 hover:text-slate-200"
+          >
+            AGPL-3.0 License
+          </a>
+          <span className="text-slate-600">•</span>
+          <a
+            href="https://github.com/darkKnight386/brilliant-counter/blob/main/THIRD_PARTY.md"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-slate-400 underline underline-offset-2 hover:text-slate-200"
+          >
+            Third-Party Notices
+          </a>
+        </p>
       </div>
     </footer>
   );

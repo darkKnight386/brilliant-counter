@@ -120,7 +120,13 @@ describe('UI pages and components', () => {
     expect(
       screen.getByText(/Not affiliated with Chess\.com\. Counts are estimates/i)
     ).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /GPL-3\.0/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /^GPL-3\.0$/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Source Code \(GitHub\)/i })).toHaveAttribute(
+      'href',
+      'https://github.com/darkKnight386/brilliant-counter'
+    );
+    expect(screen.getByRole('link', { name: /AGPL-3\.0 License/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Third-Party Notices/i })).toBeInTheDocument();
   });
 
   it('shows friendly message when zero brilliants are found', () => {
