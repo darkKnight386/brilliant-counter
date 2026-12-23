@@ -490,14 +490,14 @@ Benchmarked the real detector (`findSacrificeCandidatesFromPgn` + `evaluateCandi
 - **Secret & privacy audit (all 81 tracked files + full git history + `context.md`):**
   - **No passwords, API keys, tokens, private keys, or personal email addresses found.**
   - Git commit author uses GitHub's privacy email (`265321177+darkKnight386@users.noreply.github.com`), with full name `Chethan Kolli` visible in history.
-  - **One personal local path found:** `README.md:32` contains `c:\Users\raghu\Desktop\random\website\brilliant-counter` (also present in initial commit `c97a3f2`). Left untouched pending user decision.
-  - False-positive regex hits verified harmless: `token` (UCI/PGN move parsing & GitHub Actions `id-token: write`), `/home/web_user` (Emscripten default inside Stockfish JS).
-- **Prepared locally (NOT committed, NOT pushed, visibility NOT changed):**
+  - **One personal local path found:** `README.md:32` contained a local Windows user folder path (redacted here; also present in initial commit `c97a3f2`).
+- **Prepared locally & pushed (`55558da`):**
   - Added canonical GNU **AGPL-3.0** `LICENSE` (`661` lines) at repo root.
   - Added visible **Source Code (GitHub)**, **AGPL-3.0 License**, and **Third-Party Notices** links to `src/components/Footer.tsx` (preserving Stockfish GPL-3.0 + `Copying.txt` and `lichess-org/chess-openings` links), plus footer link assertions in `src/components/__tests__/App.test.tsx`.
   - Updated `THIRD_PARTY.md` to mark `Mute Exchange v8` & `wintrchess-lib` as `AGPL-3.0-only`, `chessops` as `GPL-3.0-or-later`, and added `chess.js` (`BSD-2-Clause`) + `React`/`react-chessboard`/`idb`/`lucide-react` (`MIT`/`ISC`).
-- **README cleanup & license release:** Rewrote `README.md` with current features (`v3.1.0`, Stockfish Lite/Normal, Player Details, Algorithm Lab `#/lab`, scripts, layout, AGPL-3.0 & `THIRD_PARTY.md`), removing the personal Windows path from line 32 *(note: still present in initial commit `c97a3f2` unless history is rewritten)*.
-- **Repo state:** Committing and pushing `LICENSE`, `THIRD_PARTY.md`, `README.md`, `src/components/Footer.tsx`, `src/components/__tests__/App.test.tsx`, and `context.md` to `origin/main` per user request.
+- **README cleanup & license release:** Rewrote `README.md` with current features (`v3.1.0`, Stockfish Lite/Normal, Player Details, Algorithm Lab `#/lab`, scripts, layout, AGPL-3.0 & `THIRD_PARTY.md`), removing the personal Windows path.
+- **Repo state:** Redacted local Windows path note and pushed `context.md` to `origin/main` per user request.
+
 
 
 
