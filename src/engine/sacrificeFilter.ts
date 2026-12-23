@@ -81,9 +81,69 @@ function makeOpponentTurnFen(fen: string): string {
   return parts.join(' ');
 }
 
+/**
+ * Pseudo-legal Static Exchange Evaluation (SEE) on `targetSquare` from `sideToMove`'s POV.
+ * Used when the mover's king is currently in check so unrelated already-hanging pieces
+ * are measured accurately instead of returning 0 (and defended pieces aren't falsely marked
+ * hanging because legal recaptures would be blocked by the existing check).
+ */
+function seePseudoLegal(
+  chess: Chess,
+  targetSquare: Square,
+  sideToMove: UserColor
+): number {
+  const victim = chess.get(targetSquare);
+  if (!victim) return 0;
+
+  const attackerSquares = chess.attackers(targetSquare, sideToMove);
+  if (attackerSquares.length === 0) return 0;
+
+  let minRank = Infinity;
+  for (const fromSq of attackerSquares) {
+    const piece = chess.get(fromSq);
+    if (!piece) continue;
+    const rank = ATTACKER_ORDER_VALUE[piece.type];
+    if (rank < minRank) minRank = rank;
+  }
+
+  const oppSide: UserColor = sideToMove === 'w' ? 'b' : 'w';
+  const targetRank = targetSquare[1];
+  let bestGain = 0;
+
+  for (const fromSq of attackerSquares) {
+    const attacker = chess.get(fromSq);
+    if (!attacker || ATTACKER_ORDER_VALUE[attacker.type] !== minRank) continue;
+
+    const isPromotion =
+      attacker.type === 'p' && (targetRank === '1' || targetRank === '8');
+    const promoBonus = isPromotion
+      ? BRILLIANT_CONFIG.PIECE_VALUES.q - BRILLIANT_CONFIG.PIECE_VALUES.p
+      : 0;
+    const immediateGain = getPieceValue(victim.type) + promoBonus;
+
+    chess.remove(fromSq);
+    chess.put(
+      isPromotion ? { type: 'q', color: attacker.color } : attacker,
+      targetSquare
+    );
+    const opponentReplyGain = seePseudoLegal(chess, targetSquare, oppSide);
+    chess.put(victim, targetSquare);
+    chess.put(attacker, fromSq);
+
+    const netGain = immediateGain - opponentReplyGain;
+    if (netGain > bestGain) {
+      bestGain = netGain;
+    }
+  }
+
+  return bestGain;
+}
+
 function seeBeforeMove(chessBefore: Chess, square: Square): number {
   if (chessBefore.inCheck()) {
-    return 0;
+    const oppColor: UserColor = chessBefore.turn() === 'w' ? 'b' : 'w';
+    const scratch = new Chess(chessBefore.fen(), { skipValidation: true });
+    return seePseudoLegal(scratch, square, oppColor);
   }
   const flipped = new Chess(makeOpponentTurnFen(chessBefore.fen()), {
     skipValidation: true,

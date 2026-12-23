@@ -173,4 +173,32 @@ describe('Step 1 sacrifice filter', () => {
       sacrificedSquare: 'd8',
     });
   });
+
+  it('rejects already-hanging unrelated pieces while escaping check, but allows fresh sacrifices', () => {
+    // White king e1 in check from Re8; White bishop c4 is already hanging to d5 pawn.
+    // Moving king Kf1 should NOT treat the pre-existing hanging Bc4 as a new sacrifice.
+    const hangingBeforeCheck = '4r1k1/8/8/3p4/2B5/8/8/4K3 w - - 0 1';
+    expect(
+      analyzePositionSacrifice({
+        fenBefore: hangingBeforeCheck,
+        san: 'Kf1',
+        ply: 21,
+        moveNumber: 11,
+        userColor: 'w',
+      })
+    ).toBeNull();
+
+    // White king e1 in check from Re8; White interposes with undefended Rook on e3 (fresh sacrifice).
+    const interposeSac = '4r1k1/8/8/8/8/R7/8/4K3 w - - 0 1';
+    const cand = analyzePositionSacrifice({
+      fenBefore: interposeSac,
+      san: 'Re3',
+      ply: 21,
+      moveNumber: 11,
+      userColor: 'w',
+    });
+    expect(cand).not.toBeNull();
+    expect(cand?.sacrificedSquare).toBe('e3');
+  });
 });
+
