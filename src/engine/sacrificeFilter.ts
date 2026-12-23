@@ -273,10 +273,16 @@ export function analyzePositionSacrifice(input: AnalyzeMoveInput): SacrificeCand
           continue;
         }
       } else {
-        // Piece elsewhere on the board: reject if it was already hanging >= this much before the move
+        // Piece elsewhere on the board: reject if it was already hanging >= this much before the move,
+        // unless the user is not escaping check and plays an active move (capture or check).
         const lossBefore = seeBeforeMove(cleanBefore, cell.square);
         if (lossBefore >= lossAfter && lossBefore >= BRILLIANT_CONFIG.TRAPPED_BEFORE_THRESHOLD) {
-          continue;
+          const isActiveMove =
+            !cleanBefore.inCheck() &&
+            (Boolean(move.captured) || move.san.includes('+') || move.san.includes('#'));
+          if (!isActiveMove) {
+            continue;
+          }
         }
       }
 
