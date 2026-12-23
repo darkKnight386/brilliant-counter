@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Search, Sparkles, UserRound } from 'lucide-react';
+import { FlaskConical, Search, Sparkles, UserRound } from 'lucide-react';
 import {
   ChessComApiError,
   fetchPlayerGames,
@@ -18,6 +18,7 @@ import {
   savePlayerStats,
   type SavedJobSession,
 } from './cache/brilliantCache';
+import { AlgorithmLabPage } from './components/AlgorithmLabPage';
 import { Footer } from './components/Footer';
 import { HomePage } from './components/HomePage';
 import { PlayerDetailsPage } from './components/PlayerDetailsPage';
@@ -70,13 +71,14 @@ function saveEngineVariant(variant: StockfishVariant): void {
   }
 }
 
-type RouteView = 'home' | 'analyze' | 'results' | 'details';
+type RouteView = 'home' | 'analyze' | 'results' | 'details' | 'lab';
 
 function parseHashRoute(): RouteView {
   const hash = window.location.hash.replace(/^#/, '');
   if (hash === '/analyze') return 'analyze';
   if (hash === '/results') return 'results';
   if (hash === '/details') return 'details';
+  if (hash === '/lab') return 'lab';
   return 'home';
 }
 
@@ -693,21 +695,21 @@ export function App() {
           aria-label="App navigation tabs"
           className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur"
         >
-          <div className="mx-auto grid max-w-6xl grid-cols-3 gap-1.5 px-3 py-2 sm:flex sm:items-center sm:gap-2 sm:px-4 sm:py-2.5">
+          <div className="mx-auto grid max-w-6xl grid-cols-4 gap-1 px-2 py-2 sm:flex sm:items-center sm:gap-2 sm:px-4 sm:py-2.5">
             <button
               type="button"
               onClick={() => {
                 setRoute('home');
                 setHashRoute('home');
               }}
-              className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2 py-2 text-xs font-semibold transition sm:px-4 sm:text-sm ${
+              className={`inline-flex min-h-[42px] items-center justify-center gap-1 whitespace-nowrap rounded-xl px-1.5 py-2 text-[11px] font-semibold transition sm:gap-1.5 sm:px-4 sm:text-sm ${
                 route === 'home'
                   ? 'bg-teal-500/15 text-teal-200 ring-1 ring-teal-400/50'
                   : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
               }`}
               aria-current={route === 'home' ? 'page' : undefined}
             >
-              <Search className="h-4 w-4 shrink-0 text-teal-300" />
+              <Search className="h-3.5 w-3.5 shrink-0 text-teal-300 sm:h-4 sm:w-4" />
               <span className="sm:hidden">Scan</span>
               <span className="hidden sm:inline">Analyze</span>
             </button>
@@ -718,18 +720,18 @@ export function App() {
                 setRoute('results');
                 setHashRoute('results');
               }}
-              className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2 py-2 text-xs font-semibold transition sm:px-4 sm:text-sm ${
+              className={`inline-flex min-h-[42px] items-center justify-center gap-1 whitespace-nowrap rounded-xl px-1.5 py-2 text-[11px] font-semibold transition sm:gap-1.5 sm:px-4 sm:text-sm ${
                 route === 'results'
                   ? 'bg-teal-500/15 text-teal-200 ring-1 ring-teal-400/50'
                   : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
               }`}
               aria-current={route === 'results' ? 'page' : undefined}
             >
-              <Sparkles className="h-4 w-4 shrink-0 text-teal-300" />
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-teal-300 sm:h-4 sm:w-4" />
               <span className="sm:hidden">Brilliants</span>
               <span className="hidden sm:inline">Brilliant Moves</span>
               {summary && (
-                <span className="rounded-md bg-slate-950/80 px-1.5 py-0.5 font-mono text-[10px] text-teal-300 sm:text-xs">
+                <span className="hidden rounded-md bg-slate-950/80 px-1.5 py-0.5 font-mono text-xs text-teal-300 sm:inline">
                   {summary.brilliants.length}
                 </span>
               )}
@@ -744,14 +746,14 @@ export function App() {
                   void hydrateDetailsData(summary);
                 }
               }}
-              className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2 py-2 text-xs font-semibold transition sm:px-4 sm:text-sm ${
+              className={`inline-flex min-h-[42px] items-center justify-center gap-1 whitespace-nowrap rounded-xl px-1.5 py-2 text-[11px] font-semibold transition sm:gap-1.5 sm:px-4 sm:text-sm ${
                 route === 'details'
                   ? 'bg-teal-500/15 text-teal-200 ring-1 ring-teal-400/50'
                   : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
               }`}
               aria-current={route === 'details' ? 'page' : undefined}
             >
-              <UserRound className="h-4 w-4 shrink-0 text-teal-300" />
+              <UserRound className="h-3.5 w-3.5 shrink-0 text-teal-300 sm:h-4 sm:w-4" />
               <span className="sm:hidden">Details</span>
               <span className="hidden sm:inline">Player Details</span>
               {accuracySummary?.overall.accuracy !== null &&
@@ -760,6 +762,24 @@ export function App() {
                     {accuracySummary.overall.accuracy.toFixed(0)}%
                   </span>
                 )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setRoute('lab');
+                setHashRoute('lab');
+              }}
+              className={`inline-flex min-h-[42px] items-center justify-center gap-1 whitespace-nowrap rounded-xl px-1.5 py-2 text-[11px] font-semibold transition sm:gap-1.5 sm:px-4 sm:text-sm ${
+                route === 'lab'
+                  ? 'bg-teal-500/15 text-teal-200 ring-1 ring-teal-400/50'
+                  : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
+              }`}
+              aria-current={route === 'lab' ? 'page' : undefined}
+            >
+              <FlaskConical className="h-3.5 w-3.5 shrink-0 text-teal-300 sm:h-4 sm:w-4" />
+              <span className="sm:hidden">Lab</span>
+              <span className="hidden sm:inline">Algorithm Lab</span>
             </button>
           </div>
         </nav>
@@ -870,6 +890,13 @@ export function App() {
             setRoute('home');
             setHashRoute('home');
           }}
+        />
+      )}
+
+      {route === 'lab' && (
+        <AlgorithmLabPage
+          engineVariant={engineVariant}
+          onEngineVariantChange={handleEngineVariantChange}
         />
       )}
 

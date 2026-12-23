@@ -166,6 +166,12 @@ describe('UI pages and components', () => {
     expect(screen.getByRole('button', { name: /Load Details/i })).toBeInTheDocument();
     expect(screen.getByLabelText(/Chess\.com Username/i)).toBeInTheDocument();
 
+    // Switch to Algorithm Lab tab
+    fireEvent.click(screen.getByRole('button', { name: /Algorithm Lab|Lab/i }));
+    expect(screen.getByRole('heading', { name: /Algorithm Lab/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Brilliant Detectors \(10\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Accuracy & Grading \(8\)/i })).toBeInTheDocument();
+
     // Switch to Brilliant Moves tab
     fireEvent.click(screen.getByRole('button', { name: /Brilliant Moves|Brilliants/i }));
     expect(screen.getByText(/No Brilliant Scan Yet/i)).toBeInTheDocument();

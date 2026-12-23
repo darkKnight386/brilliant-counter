@@ -348,3 +348,25 @@ Added as a separate `#/details` tab alongside `#/results` (`Brilliant Moves`), s
   - Extended `src/api/__tests__/chessCom.test.ts` (15 total tests)
   - Full suite: **11 test files, 104 tests passing**, strict `tsc --noEmit` clean, `vite build` clean.
 
+---
+
+## 13. Engine Selector, Sticky Mobile Tabs & Algorithm Lab (`#/lab`)
+
+- **Stockfish 19 Variant Selector (`8ae01dd`)**:
+  - `STOCKFISH_VARIANTS` in `src/config/brilliantConfig.ts` lets users toggle between **Lite (~1.8 MB, recommended)** and **Normal (~95 MB, full NNUE)**, isolated via `formatVariantVersion()` cache keys so evaluations never mix.
+- **Always-Visible Sticky Tabs & Direct Lookup (`902b547`)**:
+  - Sticky `grid-cols-4` nav bar (`Scan` / `Brilliants` / `Details` / `Lab` on mobile, full labels on desktop) rendered on every view except active scan progress.
+  - `src/components/PlayerLookupCard.tsx` enables direct Player Details lookup without running a brilliant scan.
+- **Algorithm Lab (`#/lab`, `src/engine/lab/`, `src/components/AlgorithmLabPage.tsx`)**:
+  - Experimental side-by-side test suite — production defaults (`v3.1.0` and `accuracyFormula.ts v1.0.0`) remain unchanged.
+  - **10 Brilliant Detectors** (`src/engine/lab/brilliantLab.ts`): `ours-v3`, verbatim pulled `mute-exchange-v8` (`src/engine/lab/upstream/open-brilly-finder/`, lazy-loaded ~478 kB Vite chunk), `whatsthisposition`, `wintrchess`, `wintrchess-lib`, `freechess-legacy`, `wazir`, `chess-analyzer-v2`, `en-croissant`, and `chesskit`.
+  - **8 Accuracy (`CAPS2`) Formulas** (`src/engine/lab/accuracyLab.ts`): `ours-lichess-mean`, `lichess-official`, `whatsthisposition`, `wazir`, `chessgrader-caps2`, `chess-analyzer-v2`, `old-caps-v1`, and `freechess-buckets`.
+  - **5 Move Classification Schemes** (`src/engine/lab/classificationLab.ts`): `chesscom-v2` (incl. `Great !`, `Miss`, and Dec 2026 heuristic `Tricky !?`), `wintrchess`, `wintrchess-lib`, `lichess`, and `freechess-legacy`.
+  - **Provenance & Licenses**: Documented in `THIRD_PARTY.md` (exact repo URLs, commit SHAs, and AGPL-3.0/GPL-3.0 notices).
+  - **CLI Benchmark**: `npm run eval:lab` (`scripts/eval-all-algorithms.mjs`) runs Stockfish 19 Lite across all 13 `src/data/labeledExamples.json` positions:
+    - `Ours v3.1`: `13/13 (100.0%)` | FP: `0` | Missed: `0`
+    - `WintrChess`, `Freechess`, `Wazir`, `Chesskit`: `12/13 (92.3%)` | FP: `1` | Missed: `0`
+    - `WhatIsThisPos`, `WintrLib`, `Analyzer V2`: `11/13 (84.6%)` | FP: `1` | Missed: `1`
+    - `Mute Exch v8`: `11/13 (84.6%)` | FP: `2` | Missed: `0`
+    - `En Croissant`: `10/13 (76.9%)` | FP: `0` | Missed: `3`
+  - **Tests**: `src/engine/lab/__tests__/algorithmLab.test.ts` (7 tests) + updated `src/components/__tests__/App.test.tsx`.

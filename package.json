@@ -13,10 +13,12 @@
     "typecheck": "tsc --noEmit",
     "copy:stockfish": "node scripts/copy-stockfish.mjs",
     "build:openings": "node scripts/build-openings.mjs",
-    "eval:examples": "node scripts/eval-labeled-examples.mjs"
+    "eval:examples": "node scripts/eval-labeled-examples.mjs",
+    "eval:lab": "node scripts/eval-all-algorithms.mjs"
   },
   "dependencies": {
     "chess.js": "^1.4.0",
+    "chessops": "^0.15.2",
     "idb": "^8.0.4",
     "lucide-react": "^1.47.0",
     "react": "^19.3.1",
